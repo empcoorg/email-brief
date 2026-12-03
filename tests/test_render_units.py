@@ -1147,6 +1147,42 @@ class TestCliBudget(unittest.TestCase):
         self.assertTrue(any(f.startswith("morning-brief-") for f in os.listdir(td)))
 
 
+
+class TestFlightStatus(unittest.TestCase):
+    """A booking that changed, went quiet or was cancelled says so on the leg."""
+
+    def legs(self, *statuses):
+        p = payload()
+        legs = [dict(p["FLIGHTS"]["legs"][0]) for _ in statuses]
+        for leg, st in zip(legs, statuses):
+            if st is None:
+                leg.pop("status", None)
+            else:
+                leg["status"] = st
+        p["FLIGHTS"] = dict(p["FLIGHTS"], legs=legs)
+        return p
+
+    def test_the_status_reaches_all_three_outputs(self):
+        f, em, tx = render_all(self.legs("Changed Dec 1 — new times shown"))
+        for doc in (f, em):
+            self.assertIn("Changed Dec 1 — new times shown", doc)
+        self.assertIn("STATUS: Changed Dec 1 — new times shown", tx)
+
+    def test_it_is_coloured_by_what_it_means(self):
+        f, em, _ = render_all(self.legs("Cancelled — refund issued", "Unconfirmed", "Confirmed"))
+        self.assertIn('class="badge c-neg"', f)
+        self.assertIn('class="badge c-warn"', f)
+        self.assertIn('class="badge c-pos"', f)
+
+    def test_a_leg_without_a_status_shows_no_chip(self):
+        f, em, tx = render_all(self.legs(None))
+        self.assertNotIn("STATUS:", tx)
+
+    def test_a_status_must_be_text(self):
+        from brief.model import PayloadError, validate
+        with self.assertRaises(PayloadError):
+            validate(self.legs(3))
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 
@@ -1160,8 +1196,9 @@ class TestSectionOrderAndOmission(unittest.TestCase):
     these pass, the document did not come from this code.
     """
 
-    ORDER = ["High priority", "Relevant job posts", "Deposits &amp; finances",
-             "Upcoming travel", "VoIP voicemails", "USPS Informed Delivery",
+    # The sample has a flight booked, so travel follows High priority.
+    ORDER = ["High priority", "Upcoming travel", "Relevant job posts", "Deposits &amp; finances",
+             "VoIP voicemails", "USPS Informed Delivery",
              "Package tracking", "US market", "Cryptocurrency",
              "AI &amp; programming", "Research &amp; publications", "Retail sales"]
 
@@ -1196,6 +1233,30 @@ class TestSectionOrderAndOmission(unittest.TestCase):
             for other in ("Relevant job posts", "Retail sales", "Upcoming travel"):
                 self.assertNotIn(other, between, f"{other} sits between the action bar and High priority")
         self.assertLess(tx.index("NEEDS YOU TODAY"), tx.index("1. HIGH PRIORITY"))
+
+    def test_booked_flights_put_travel_straight_after_high_priority(self):
+        """In all three outputs: section 2, ahead of jobs and money."""
+        f, em, tx = render_all(payload())
+        for doc in (f, em):
+            self.assertLess(doc.index("High priority"), doc.index("Upcoming travel"))
+            self.assertLess(doc.index("Upcoming travel"), doc.index("Relevant job posts"))
+        self.assertIn('<span class="num">2.</span> Upcoming travel', f)
+        self.assertIn("2. UPCOMING TRAVEL", tx)
+        self.assertLess(tx.index("2. UPCOMING TRAVEL"), tx.index("3. RELEVANT JOB POSTS"))
+
+    def test_without_flights_travel_keeps_its_standing_place(self):
+        """Stays alone are not time-critical in the same way: after finances, as before."""
+        p = payload()
+        p["FLIGHTS"] = dict(p["FLIGHTS"], legs=[])
+        if not p.get("TRAVEL"):
+            p["TRAVEL"] = [["Hotel", "Example Inn", "Mon, Sep 21 \u2192 Wed, Sep 23, 2026", "Example City",
+                            "SAMPLE1", ""]]
+        f, em, tx = render_all(p)
+        for doc in (f, em):
+            self.assertLess(doc.index("Deposits &amp; finances"), doc.index("Upcoming travel"))
+            self.assertLess(doc.index("Upcoming travel"), doc.index("VoIP voicemails"))
+        self.assertIn("4. UPCOMING TRAVEL", tx)
+        self.assertIn("2. RELEVANT JOB POSTS", tx)
 
     def test_retail_is_last_and_flights_are_not(self):
         f, _, _ = render_all(payload())

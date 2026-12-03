@@ -317,6 +317,7 @@
         "date": "Mon, Mar 23, 2026",
         "flight": "NW 412",
         "ident": "NWA412",
+        "status": "Confirmed — itinerary PDF re-read this run",
         "frm": "Denver (DEN)",
         "dep": "8:05 AM MDT",
         "to": "Chicago (ORD)",
@@ -330,6 +331,7 @@
         "date": "Mon, Mar 23, 2026",
         "flight": "NW 987",
         "ident": "NWA987",
+        "status": "Changed Feb 20 — departs 1:15 PM, was 12:40 PM",
         "frm": "Chicago (ORD)",
         "dep": "1:15 PM CDT",
         "to": "Boston (BOS)",
@@ -340,7 +342,7 @@
         "term": "Terminal 2 → Terminal B"
       }
     ],
-    "note": "All times are LOCAL TO EACH AIRPORT — departure in the origin's zone, arrival in the destination's. On-time rates and average delays are that flight number's recent history from FlightAware, not a prediction. No schedule changes since booking."
+    "note": "All times are LOCAL TO EACH AIRPORT — departure in the origin's zone, arrival in the destination's. On-time rates and average delays are that flight number's recent history from FlightAware, not a prediction. NW 987 was retimed on Feb 20; the times shown are the new ones."
   },
   "TRAVEL": [
     [

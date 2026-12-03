@@ -73,8 +73,8 @@ class TestGeneratorOutputs(unittest.TestCase):
         # the numbered standing sections are never shed — only research cards are
         for i in range(1, 8):
             self.assertIn(f">{i}.</span>", self.r["email"], f"email missing section {i}")
-        for line in ("1. HIGH PRIORITY", "2. RELEVANT JOB POSTS",
-                     "4. UPCOMING TRAVEL", "6. USPS INFORMED DELIVERY",
+        for line in ("1. HIGH PRIORITY", "2. UPCOMING TRAVEL",
+                     "3. RELEVANT JOB POSTS", "6. USPS INFORMED DELIVERY",
                      "PACKAGE TRACKING", "13. RETAIL SALES"):
             self.assertIn(line, self.r["text"])
 
@@ -235,7 +235,8 @@ class TestGeneratorOutputs(unittest.TestCase):
         self.assertIn('<span class="num">1.</span> High priority', page)
         self.assertLess(page.index("High priority"), page.index("Relevant job posts"))
         self.assertLess(tx.index("NEEDS YOU TODAY"), tx.index("1. HIGH PRIORITY"))
-        self.assertLess(tx.index("1. HIGH PRIORITY"), tx.index("2. RELEVANT JOB POSTS"))
+        # the sample has flights booked, so travel is section 2 and jobs move to 3
+        self.assertLess(tx.index("1. HIGH PRIORITY"), tx.index("2. UPCOMING TRAVEL"))
 
     def test_market_and_crypto_carry_1d_1w_and_ytd(self):
         """Both tables, both horizons, same bar scheme, separate even axes, and
@@ -259,10 +260,10 @@ class TestGeneratorOutputs(unittest.TestCase):
 
     def test_flights_persist_link_flightaware_and_use_airport_local_time(self):
         page, em, tx = self.r["page"], self.r["email"], self.r["text"]
-        # standing section 4, directly after Deposits & finances
-        self.assertIn('<span class="num">4.</span> Upcoming travel', page)
-        self.assertLess(page.index("Deposits &amp; finances"), page.index("Upcoming travel"))
-        self.assertLess(page.index("Upcoming travel"), page.index("VoIP voicemails"))
+        # with flights booked, section 2: directly after High priority
+        self.assertIn('<span class="num">2.</span> Upcoming travel', page)
+        self.assertLess(page.index("High priority"), page.index("Upcoming travel"))
+        self.assertLess(page.index("Upcoming travel"), page.index("Relevant job posts"))
         for out in (page, em, tx):
             self.assertIn("LOCAL TO EACH AIRPORT", out.upper())
             self.assertIn("carried forward", out.lower())

@@ -564,6 +564,47 @@ def li_lead(text):
 def tdl(label, inner, cls=""):
     return f'<td class="{cls}" data-l="{attr(label)}">{inner}</td>'
 
+# A leg's status chip is coloured by its first word, so the run writes the
+# status in plain words and the meaning still reaches the reader at a glance.
+STATUS_TONES = (("cancel", "neg"), ("change", "warn"), ("rebook", "warn"),
+                ("resched", "warn"), ("delay", "warn"), ("unconfirmed", "warn"),
+                ("confirm", "pos"), ("verified", "pos"))
+
+
+def leg_status(leg):
+    """(text, tone) for a leg's optional status, or ("", "") when it has none.
+
+    >>> leg_status({"status": "Changed Dec 1 — new times shown"})
+    ('Changed Dec 1 — new times shown', 'warn')
+    >>> leg_status({"status": "Cancelled — refund issued"})[1]
+    'neg'
+    >>> leg_status({"status": "Unconfirmed"})[1], leg_status({"status": "Confirmed"})[1]
+    ('warn', 'pos')
+    >>> leg_status({})
+    ('', '')
+    """
+    text = str(leg.get("status") or "").strip()
+    if not text:
+        return "", ""
+    low = text.lower()
+    for word, tone in STATUS_TONES:
+        if low.startswith(word):
+            return text, tone
+    return text, "neu"
+
+
+def flights_first():
+    """True while any flight is booked and ahead.
+
+    FLIGHTS only ever holds legs whose date has not passed, so a non-empty
+    list IS "upcoming flights". Then the travel section is placed directly
+    after High priority in all three outputs, because a flight is the one
+    thing in the brief with a fixed time that cannot be moved; with nothing
+    booked it keeps its standing place after finances.
+    """
+    return bool(FLIGHTS["legs"])
+
+
 def file_html():
     css = f"""
 :root{{--bg:{D['bg']};--surface:{D['surface']};--surface-2:{D['surface2']};--ink:{D['ink']};--ink-2:{D['ink2']};--ink-3:{D['ink3']};--line:{D['line']};--line-strong:{D['lineS']};--accent:{D['accent']};--positive:{D['pos']};--negative:{D['neg']};--warning:{D['warn']};}}
@@ -788,6 +829,74 @@ footer{{margin-top:28px;font-size:12.5px;color:var(--ink-3);border-top:1px solid
     if not ACTIONS:
         o.append(f'<div class="nothing">{NOTHING_TODAY}</div>')
     o.append('</div></section>')
+    def travel_section():
+        # 4 upcoming travel — flights, stays and other bookings, each carried until
+        # its own date passes. Omitted when there is nothing booked at all, like
+        # package tracking: the section exists to carry something forward.
+        if FLIGHTS["legs"] or TRAVEL:
+            o.append(f'<section><h2><span class="num">{num()}.</span> Upcoming travel <span class="sub">{e(TRAVEL_SUB)}</span></h2><div class="card">')
+        if FLIGHTS["legs"]:
+            o.append(f'<h3 style="margin-top:0">Flights</h3>')
+            o.append(f'<p><span class="lead">{e(FLIGHTS["airline"])}, confirmation {e(FLIGHTS["conf"])}</span> — {e(FLIGHTS["pax"])}</p>')
+            o.append(f'<p class="meta">{e(FLIGHTS["booked"])}</p>')
+            # The on-time column exists only when at least one leg actually has a
+            # record. A column of "not available" apologies costs a third of the table
+            # width and tells the reader nothing they can act on.
+            show_stats = any(g.get("stats") for g in FLIGHTS["legs"])
+            show_terms = any(leg_terminals(g) for g in FLIGHTS["legs"])
+            hdr = '<th>Date · flight</th><th>Departs (airport local)</th><th>Arrives (airport local)</th>'
+            if show_terms:
+                hdr += '<th>Terminal</th>'
+            hdr += '<th>Airline</th><th>Confirmation</th>'
+            if show_stats:
+                hdr += '<th>Recent on-time record</th>'
+            o.append(f'<div class="tbl-wrap"><table><thead><tr>{hdr}</tr></thead><tbody>')
+            for g in FLIGHTS["legs"]:
+                st, tone = leg_status(g)
+                chip = (f'<br><span class="badge {"c-" + tone if tone != "neu" else "muted"}" '
+                        f'style="margin-left:0;white-space:normal">{e(st)}</span>' if st else "")
+                row = (tdl("Date · flight", f'{e(g["date"])}<br><a href="{url(g["fa"])}" class="mono">{e(g["flight"])}</a>{chip}')
+                       + tdl("Departs (airport local)", f'{e(g["frm"])}<br><span class="mono">{e(g["dep"])}</span>')
+                       + tdl("Arrives (airport local)", f'{e(g["to"])}<br><span class="mono">{e(g["arr"])}</span>'))
+                if show_terms:
+                    lines = terminal_html(terminal_lines(g))
+                    row += tdl("Terminal", lines or '<span class="muted">not stated</span>', "meta")
+                row += tdl("Airline", airline_cell(leg_airline(g)))
+                if conf_ambiguous(g):
+                    cell = f'<span class="muted">{e(CONF_SEE_BOOKING)}</span>'
+                elif leg_conf(g):
+                    cell = f'<span class="mono">{e(leg_conf(g))}</span>'
+                else:
+                    cell = '<span class="muted">not stated</span>'
+                row += tdl("Confirmation", cell)
+                if show_stats:
+                    row += tdl("Recent on-time record", ontime_html(g.get("stats")), "meta")
+                o.append('<tr>' + row + '</tr>')
+            note = FLIGHTS["note"] + (" " + CONF_NOTE if legs_need_conf() else "")
+            o.append(f'</tbody></table></div><div class="cap">{e(note)}</div>')
+        if TRAVEL:
+            o.append('<h3' + (' style="margin-top:0"' if not FLIGHTS["legs"] else "")
+                     + '>Stays &amp; other bookings</h3><div class="tbl-wrap"><table><thead><tr>'
+                     '<th>Type</th><th>Booking</th><th>Dates</th><th>Where</th><th>Confirmation</th></tr></thead><tbody>')
+            for kind, what, when, where, conf, link, *rest in TRAVEL:
+                source = booking_source(what, rest[0] if rest else "")
+                booking = f'<span class="lead">{e(what)}</span>'
+                if link.strip():
+                    booking = f'<a href="{url(link)}"><b>{e(what)}</b></a>'
+                dates, times = booking_split(when)
+                place, place_detail = booking_split(where)
+                o.append('<tr>' + tdl("Type", e(kind))
+                         + tdl("Booking", booking)
+                         + tdl("Dates", f'<span class="mono">{e(dates)}</span>'
+                               + (f'<br><span class="meta">{e(times)}</span>' if times else ""))
+                         + tdl("Where", e(place) + (f'<br><span class="meta">{e(place_detail)}</span>' if place_detail else ""))
+                         + tdl("Confirmation",
+                               (f'<span class="mono">{e(conf)}</span>' if conf.strip()
+                                else '<span class="muted">not stated</span>')
+                               + (f'<br><span class="meta">{e(source)}</span>' if source else "")) + '</tr>')
+            o.append(f'</tbody></table></div><div class="cap">{e(TRAVEL_NOTE)}</div>')
+        if FLIGHTS["legs"] or TRAVEL:
+            o.append('</div></section>')
     # 4 high priority
     num = SectionNumber()
     o.append(f'<section><h2><span class="num">{num()}.</span> High priority <span class="sub">ranked by severity \u00b7 act on these first</span></h2><div class="card">')
@@ -804,6 +913,10 @@ footer{{margin-top:28px;font-size:12.5px;color:var(--ink-3);border-top:1px solid
                                                  f'{sev_chip(sev)} <b class="c-{sev}">{e(t)}</b>')
                  + tdl("Detail", detail) + '</tr>')
     o.append(('</tbody></table></div>' if HIPRI else '') + '</div></section>')
+    # Booked flights are the most time-bound thing in the brief, so while any
+    # are ahead the travel section follows High priority directly.
+    if flights_first():
+        travel_section()
     # 1 jobs
     o.append(f'<section><h2><span class="num">{num()}.</span> Relevant job posts <span class="sub">{e(JOBS_RANKED_NOTE)}</span></h2><div class="card">')
     if not (JOBS_STATUS or JOBS_TOP or JOBS_OTHER):
@@ -885,70 +998,8 @@ footer{{margin-top:28px;font-size:12.5px;color:var(--ink-3);border-top:1px solid
         o.append('<h3>Bills, statements &amp; notices</h3><ul>' + "".join(li_lead(n) for n in FIN_NOTES) + '</ul>')
     o.append('</div></section>')
     # 3 voip
-    # 4 upcoming travel — flights, stays and other bookings, each carried until
-    # its own date passes. Omitted when there is nothing booked at all, like
-    # package tracking: the section exists to carry something forward.
-    if FLIGHTS["legs"] or TRAVEL:
-        o.append(f'<section><h2><span class="num">{num()}.</span> Upcoming travel <span class="sub">{e(TRAVEL_SUB)}</span></h2><div class="card">')
-    if FLIGHTS["legs"]:
-        o.append(f'<h3 style="margin-top:0">Flights</h3>')
-        o.append(f'<p><span class="lead">{e(FLIGHTS["airline"])}, confirmation {e(FLIGHTS["conf"])}</span> — {e(FLIGHTS["pax"])}</p>')
-        o.append(f'<p class="meta">{e(FLIGHTS["booked"])}</p>')
-        # The on-time column exists only when at least one leg actually has a
-        # record. A column of "not available" apologies costs a third of the table
-        # width and tells the reader nothing they can act on.
-        show_stats = any(g.get("stats") for g in FLIGHTS["legs"])
-        show_terms = any(leg_terminals(g) for g in FLIGHTS["legs"])
-        hdr = '<th>Date · flight</th><th>Departs (airport local)</th><th>Arrives (airport local)</th>'
-        if show_terms:
-            hdr += '<th>Terminal</th>'
-        hdr += '<th>Airline</th><th>Confirmation</th>'
-        if show_stats:
-            hdr += '<th>Recent on-time record</th>'
-        o.append(f'<div class="tbl-wrap"><table><thead><tr>{hdr}</tr></thead><tbody>')
-        for g in FLIGHTS["legs"]:
-            row = (tdl("Date · flight", f'{e(g["date"])}<br><a href="{url(g["fa"])}" class="mono">{e(g["flight"])}</a>')
-                   + tdl("Departs (airport local)", f'{e(g["frm"])}<br><span class="mono">{e(g["dep"])}</span>')
-                   + tdl("Arrives (airport local)", f'{e(g["to"])}<br><span class="mono">{e(g["arr"])}</span>'))
-            if show_terms:
-                lines = terminal_html(terminal_lines(g))
-                row += tdl("Terminal", lines or '<span class="muted">not stated</span>', "meta")
-            row += tdl("Airline", airline_cell(leg_airline(g)))
-            if conf_ambiguous(g):
-                cell = f'<span class="muted">{e(CONF_SEE_BOOKING)}</span>'
-            elif leg_conf(g):
-                cell = f'<span class="mono">{e(leg_conf(g))}</span>'
-            else:
-                cell = '<span class="muted">not stated</span>'
-            row += tdl("Confirmation", cell)
-            if show_stats:
-                row += tdl("Recent on-time record", ontime_html(g.get("stats")), "meta")
-            o.append('<tr>' + row + '</tr>')
-        note = FLIGHTS["note"] + (" " + CONF_NOTE if legs_need_conf() else "")
-        o.append(f'</tbody></table></div><div class="cap">{e(note)}</div>')
-    if TRAVEL:
-        o.append('<h3' + (' style="margin-top:0"' if not FLIGHTS["legs"] else "")
-                 + '>Stays &amp; other bookings</h3><div class="tbl-wrap"><table><thead><tr>'
-                 '<th>Type</th><th>Booking</th><th>Dates</th><th>Where</th><th>Confirmation</th></tr></thead><tbody>')
-        for kind, what, when, where, conf, link, *rest in TRAVEL:
-            source = booking_source(what, rest[0] if rest else "")
-            booking = f'<span class="lead">{e(what)}</span>'
-            if link.strip():
-                booking = f'<a href="{url(link)}"><b>{e(what)}</b></a>'
-            dates, times = booking_split(when)
-            place, place_detail = booking_split(where)
-            o.append('<tr>' + tdl("Type", e(kind))
-                     + tdl("Booking", booking)
-                     + tdl("Dates", f'<span class="mono">{e(dates)}</span>'
-                           + (f'<br><span class="meta">{e(times)}</span>' if times else ""))
-                     + tdl("Where", e(place) + (f'<br><span class="meta">{e(place_detail)}</span>' if place_detail else ""))
-                     + tdl("Confirmation",
-                           (f'<span class="mono">{e(conf)}</span>' if conf.strip()
-                            else '<span class="muted">not stated</span>')
-                           + (f'<br><span class="meta">{e(source)}</span>' if source else "")) + '</tr>')
-        o.append(f'</tbody></table></div><div class="cap">{e(TRAVEL_NOTE)}</div>')
-    if FLIGHTS["legs"] or TRAVEL:
-        o.append('</div></section>')
+    if not flights_first():
+        travel_section()
     o.append(f'<section><h2><span class="num">{num()}.</span> VoIP voicemails &amp; texts <span class="sub">provider senders + Google Voice, Twilio, OpenPhone, Grasshopper, RingCentral, Dialpad</span></h2><div class="card">')
     if voip_empty():
         o.append(f'<div class="nothing">{e(nothing_new())}</div>')
@@ -2772,6 +2823,73 @@ def email_html(budget=None):
     if not ACTIONS:
         rows = f'<div style="color:{L["ink3"]};font-style:italic">{NOTHING_TODAY}</div>'
     o.append('<div style="margin-top:18px">' + h2("Needs you today", actions_sub()) + rows + '</div>')
+    def travel_section():
+        # 4 upcoming flights — persists until the trip date passes
+        # Omitted when nothing is booked, like package tracking.
+        if FLIGHTS["legs"] or TRAVEL:
+            inner = h2(f'{sp(f"{num()}.", L["accent"])} Upcoming travel', TRAVEL_SUB)
+        if FLIGHTS["legs"]:
+            inner += h3("Flights")
+            inner += f'<p>{lead(FLIGHTS["airline"] + ", confirmation " + FLIGHTS["conf"])} — {e(FLIGHTS["pax"])}</p>'
+            inner += f'<p style="font-size:13px;color:{L["ink3"]}">{e(FLIGHTS["booked"])}</p>'
+            show_stats = any(g.get("stats") for g in FLIGHTS["legs"])
+            rws = []
+            for g in FLIGHTS["legs"]:
+                route = (f'{e(g["frm"])} <span style="font-family:{F_M}">{e(g["dep"])}</span>'
+                         f'<br>→ {e(g["to"])} <span style="font-family:{F_M}">{e(g["arr"])}</span>')
+                terms = terminal_lines(g)
+                if terms:
+                    route += f'<br><span style="font-size:12.5px">{em_terminal(terms)}</span>'
+                if conf_ambiguous(g):
+                    conf = muted(e(CONF_SEE_BOOKING))
+                elif leg_conf(g):
+                    conf = f'<span style="font-family:{F_M}">{e(leg_conf(g))}</span>'
+                else:
+                    conf = muted("not stated")
+                # The email is capped at three columns so a phone can read it, so
+                # the carrier rides above the code rather than beside it.
+                if leg_airline(g):
+                    air, site = leg_airline(g), airline_site(leg_airline(g))
+                    shown = (f'<a href="{url(site)}" style="color:{L["accent"]}">{e(air)}</a>'
+                             if site else e(air))
+                    conf = shown + "<br>" + conf
+                if show_stats:
+                    conf += ('<br><span style="font-size:12.5px;color:' + L["ink3"] + '">'
+                             + em_ontime(g.get("stats")) + '</span>')
+                st, tone = leg_status(g)
+                stc = {"neg": L["neg"], "warn": L["warn"], "pos": L["pos"]}.get(tone, L["ink3"])
+                chip = (f'<br><span style="font:600 10px {F_H};text-transform:uppercase;border:1px solid '
+                        f'{stc};color:{stc};padding:1px 5px;border-radius:4px">{e(st)}</span>' if st else "")
+                rws.append([td(f'{e(g["date"])}<br><a href="{url(g["fa"])}" style="color:{L["accent"]};font-family:{F_M};font-weight:600">{e(g["flight"])}</a>{chip}'),
+                            td(route), td(conf)])
+            show_airline = any(leg_airline(g) for g in FLIGHTS["legs"])
+            inner += tbl(["Date · flight", "Route (airport local times)",
+                          ("Airline · confirmation" if show_airline else "Confirmation")
+                          + (" · on-time" if show_stats else "")],
+                         rws, ["26%", "44%", "30%"])
+            inner += cap(FLIGHTS["note"] + (" " + CONF_NOTE if legs_need_conf() else ""))
+        if TRAVEL:
+            inner += h3("Stays & other bookings")
+            rws = []
+            for kind, what, when, where, conf, link, *rest in TRAVEL:
+                source = booking_source(what, rest[0] if rest else "")
+                dates, times = booking_split(when)
+                place, place_detail = booking_split(where)
+                name = (f'<a href="{url(link)}" style="color:{L["accent"]};font-weight:600">{e(what)}</a>'
+                        if link.strip() else lead(what))
+                # The date is the column a reader scans, so it is set in the body
+                # face: monospace is wider and wrapped three deep at phone width.
+                rws.append([
+                    td(f'<b>{e(dates)}</b>' + (f'<br>{small(e(times))}' if times else "")),
+                    td(f'{small(e(kind))}<br>{name}'
+                       + (f'<br>{small(e(place))}' if place else "")
+                       + (f'<br>{small(e(place_detail))}' if place_detail else "")),
+                    td((f'<span style="font-family:{F_M}">{e(conf)}</span>' if conf.strip() else muted("not stated"))
+                       + (f'<br>{small(e(source))}' if source else ""))])
+            inner += tbl(["Dates", "Booking", "Confirmation"], rws, ["34%", "44%", "22%"])
+            inner += cap(TRAVEL_NOTE)
+        if FLIGHTS["legs"] or TRAVEL:
+            o.append(card(inner))
     # 4 hipri
     num = SectionNumber()
     inner = h2(f'{sp(f"{num()}.", L["accent"])} High priority', "ranked by severity · act on these first")
@@ -2787,6 +2905,10 @@ def email_html(budget=None):
                     td("<br>".join(em_lead_inner(i) for i in items))])
     inner += tbl(["What needs attention", "Detail"], rws, ["40%", "60%"]) if rws else f'<div style="color:{L["ink3"]};font-style:italic">{e(nothing_new())}</div>'
     o.append(card(inner))
+    # Booked flights are the most time-bound thing in the brief, so while any
+    # are ahead the travel section follows High priority directly.
+    if flights_first():
+        travel_section()
     # 1 jobs — 3 columns
     inner = h2(f'{sp(f"{num()}.", L["accent"])} Relevant job posts', JOBS_RANKED_NOTE)
     if not (JOBS_STATUS or JOBS_TOP or JOBS_OTHER):
@@ -2860,68 +2982,8 @@ def email_html(budget=None):
         inner += h3("Bills, statements & notices") + '<ul style="margin:8px 0 0;padding-left:20px">' + "".join(em_li(n) for n in FIN_NOTES) + "</ul>"
     o.append(card(inner))
     # 3 voip
-    # 4 upcoming flights — persists until the trip date passes
-    # Omitted when nothing is booked, like package tracking.
-    if FLIGHTS["legs"] or TRAVEL:
-        inner = h2(f'{sp(f"{num()}.", L["accent"])} Upcoming travel', TRAVEL_SUB)
-    if FLIGHTS["legs"]:
-        inner += h3("Flights")
-        inner += f'<p>{lead(FLIGHTS["airline"] + ", confirmation " + FLIGHTS["conf"])} — {e(FLIGHTS["pax"])}</p>'
-        inner += f'<p style="font-size:13px;color:{L["ink3"]}">{e(FLIGHTS["booked"])}</p>'
-        show_stats = any(g.get("stats") for g in FLIGHTS["legs"])
-        rws = []
-        for g in FLIGHTS["legs"]:
-            route = (f'{e(g["frm"])} <span style="font-family:{F_M}">{e(g["dep"])}</span>'
-                     f'<br>→ {e(g["to"])} <span style="font-family:{F_M}">{e(g["arr"])}</span>')
-            terms = terminal_lines(g)
-            if terms:
-                route += f'<br><span style="font-size:12.5px">{em_terminal(terms)}</span>'
-            if conf_ambiguous(g):
-                conf = muted(e(CONF_SEE_BOOKING))
-            elif leg_conf(g):
-                conf = f'<span style="font-family:{F_M}">{e(leg_conf(g))}</span>'
-            else:
-                conf = muted("not stated")
-            # The email is capped at three columns so a phone can read it, so
-            # the carrier rides above the code rather than beside it.
-            if leg_airline(g):
-                air, site = leg_airline(g), airline_site(leg_airline(g))
-                shown = (f'<a href="{url(site)}" style="color:{L["accent"]}">{e(air)}</a>'
-                         if site else e(air))
-                conf = shown + "<br>" + conf
-            if show_stats:
-                conf += ('<br><span style="font-size:12.5px;color:' + L["ink3"] + '">'
-                         + em_ontime(g.get("stats")) + '</span>')
-            rws.append([td(f'{e(g["date"])}<br><a href="{url(g["fa"])}" style="color:{L["accent"]};font-family:{F_M};font-weight:600">{e(g["flight"])}</a>'),
-                        td(route), td(conf)])
-        show_airline = any(leg_airline(g) for g in FLIGHTS["legs"])
-        inner += tbl(["Date · flight", "Route (airport local times)",
-                      ("Airline · confirmation" if show_airline else "Confirmation")
-                      + (" · on-time" if show_stats else "")],
-                     rws, ["26%", "44%", "30%"])
-        inner += cap(FLIGHTS["note"] + (" " + CONF_NOTE if legs_need_conf() else ""))
-    if TRAVEL:
-        inner += h3("Stays & other bookings")
-        rws = []
-        for kind, what, when, where, conf, link, *rest in TRAVEL:
-            source = booking_source(what, rest[0] if rest else "")
-            dates, times = booking_split(when)
-            place, place_detail = booking_split(where)
-            name = (f'<a href="{url(link)}" style="color:{L["accent"]};font-weight:600">{e(what)}</a>'
-                    if link.strip() else lead(what))
-            # The date is the column a reader scans, so it is set in the body
-            # face: monospace is wider and wrapped three deep at phone width.
-            rws.append([
-                td(f'<b>{e(dates)}</b>' + (f'<br>{small(e(times))}' if times else "")),
-                td(f'{small(e(kind))}<br>{name}'
-                   + (f'<br>{small(e(place))}' if place else "")
-                   + (f'<br>{small(e(place_detail))}' if place_detail else "")),
-                td((f'<span style="font-family:{F_M}">{e(conf)}</span>' if conf.strip() else muted("not stated"))
-                   + (f'<br>{small(e(source))}' if source else ""))])
-        inner += tbl(["Dates", "Booking", "Confirmation"], rws, ["34%", "44%", "22%"])
-        inner += cap(TRAVEL_NOTE)
-    if FLIGHTS["legs"] or TRAVEL:
-        o.append(card(inner))
+    if not flights_first():
+        travel_section()
     inner = h2(f'{sp(f"{num()}.", L["accent"])} VoIP voicemails &amp; texts', "searched by the configured provider senders + Google Voice, Twilio, OpenPhone, Grasshopper, RingCentral, Dialpad")
     if voip_empty():
         inner += f'<div style="color:{L["ink3"]};font-style:italic">{e(nothing_new())}</div>'
@@ -3155,12 +3217,46 @@ def plain_text(budget=None):
     for sev, t, d in ACTIONS:
         A(f"[{ {'warn':'CHECK','neg':'URGENT','info':'NOTE','ok':'CLEAR'}[sev] }] {t}\n    {action_detail(t, d)}")
     if not ACTIONS: A("  " + NOTHING_TODAY)
+    def travel_section():
+        if FLIGHTS["legs"] or TRAVEL:
+            A(""); A(f"{tnum()}. UPCOMING TRAVEL ({TRAVEL_SUB})")
+        if FLIGHTS["legs"]:
+            A("Flights:")
+            A(f"  {FLIGHTS['airline']}, confirmation {FLIGHTS['conf']} — {FLIGHTS['pax']}")
+            A(f"  {FLIGHTS['booked']}")
+            for g in FLIGHTS["legs"]:
+                A(f"  - {g['date']}: {g['flight']} · {g['frm']} {g['dep']} -> {g['to']} {g['arr']}"
+                  + (f" · {leg_airline(g)}" if leg_airline(g) else "")
+                  + (f" · confirmation {CONF_SEE_BOOKING} above" if conf_ambiguous(g)
+                     else f" · confirmation {leg_conf(g)}" if leg_conf(g) else "")
+                  + "".join(f"\n    {t}" for t in terminal_lines(g)))
+                if leg_status(g)[0]:
+                    A(f"    STATUS: {leg_status(g)[0]}")
+                if g.get("stats"):
+                    A(f"    on-time: {g['stats']}")
+                A(f"    {g['fa']}")
+            A(f"  {FLIGHTS['note']}" + (" " + CONF_NOTE if legs_need_conf() else ""))
+        if TRAVEL:
+            A("Stays & other bookings:")
+            for kind, what, when, where, conf, link, *rest in TRAVEL:
+                source = booking_source(what, rest[0] if rest else "")
+                dates, times = booking_split(when)
+                place, place_detail = booking_split(where)
+                A(f"  - {dates} · {kind}: {what}"
+                  + (f" · confirmation {conf}" if conf.strip() else "")
+                  + (f" · {source}" if source else ""))
+                for line in (times, place, place_detail, link):
+                    if line.strip():
+                        A(f"      {line}")
+            A(f"  {TRAVEL_NOTE}")
     tnum = SectionNumber()
     A(""); A(f"{tnum()}. HIGH PRIORITY")
     for sev, t, items in HIPRI:
         A(f"[{sev.upper()}] {t}")
         for i in items: A(f"  - {i}")
     if not HIPRI: A("  " + nothing_new())
+    if flights_first():
+        travel_section()
     A(""); A(f"{tnum()}. RELEVANT JOB POSTS")
     if not (JOBS_STATUS or JOBS_TOP or JOBS_OTHER): A("  " + nothing_new())
     if JOBS_STATUS:
@@ -3203,35 +3299,8 @@ def plain_text(budget=None):
         A("  " + spend_line())
     if FIN_INTERNAL: A(f"Transfers between own accounts: {FIN_INTERNAL}")
     for n in FIN_NOTES: A(f"  - {n}")
-    if FLIGHTS["legs"] or TRAVEL:
-        A(""); A(f"{tnum()}. UPCOMING TRAVEL ({TRAVEL_SUB})")
-    if FLIGHTS["legs"]:
-        A("Flights:")
-        A(f"  {FLIGHTS['airline']}, confirmation {FLIGHTS['conf']} — {FLIGHTS['pax']}")
-        A(f"  {FLIGHTS['booked']}")
-        for g in FLIGHTS["legs"]:
-            A(f"  - {g['date']}: {g['flight']} · {g['frm']} {g['dep']} -> {g['to']} {g['arr']}"
-              + (f" · {leg_airline(g)}" if leg_airline(g) else "")
-              + (f" · confirmation {CONF_SEE_BOOKING} above" if conf_ambiguous(g)
-                 else f" · confirmation {leg_conf(g)}" if leg_conf(g) else "")
-              + "".join(f"\n    {t}" for t in terminal_lines(g)))
-            if g.get("stats"):
-                A(f"    on-time: {g['stats']}")
-            A(f"    {g['fa']}")
-        A(f"  {FLIGHTS['note']}" + (" " + CONF_NOTE if legs_need_conf() else ""))
-    if TRAVEL:
-        A("Stays & other bookings:")
-        for kind, what, when, where, conf, link, *rest in TRAVEL:
-            source = booking_source(what, rest[0] if rest else "")
-            dates, times = booking_split(when)
-            place, place_detail = booking_split(where)
-            A(f"  - {dates} · {kind}: {what}"
-              + (f" · confirmation {conf}" if conf.strip() else "")
-              + (f" · {source}" if source else ""))
-            for line in (times, place, place_detail, link):
-                if line.strip():
-                    A(f"      {line}")
-        A(f"  {TRAVEL_NOTE}")
+    if not flights_first():
+        travel_section()
     A(""); A(f"{tnum()}. VOIP VOICEMAILS & TEXTS")
     if voip_empty():
         A("  " + nothing_new())

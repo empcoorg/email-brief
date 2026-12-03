@@ -103,7 +103,11 @@ FLIGHT_LEG_KEYS = ("date", "flight", "ident", "frm", "dep", "to", "arr", "fa")
 # are optional the same way: a leg's own confirmation code, its terminals, and
 # who actually flies it when the flight number's prefix would mislead (a
 # codeshare, a regional operator). The airline column is otherwise read from
-# that prefix, so most runs need not state it.
+# that prefix, so most runs need not state it. "status" is optional too: where
+# the booking stands as of this run ("Confirmed", "Changed Dec 1 — new times
+# shown", "Unconfirmed — no airline email since booking", "Cancelled — refund
+# issued"). The renderer puts it on the leg itself, so a booking that moved or
+# went quiet cannot read as settled.
 
 
 class PayloadError(ValueError):
@@ -227,6 +231,9 @@ def validate(payload):
         absent = [k for k in FLIGHT_LEG_KEYS if k not in leg]
         if absent:
             _fail("FLIGHTS", f"leg {n} missing field(s): {', '.join(absent)}")
+        if "status" in leg and not isinstance(leg["status"], str):
+            _fail("FLIGHTS", f"leg {n}: status must be a string such as \"Confirmed\" or "
+                             f"\"Changed Dec 1\", got {leg['status']!r}")
 
     for n, row in enumerate(payload["FIN_MOVES"]):
         if not isinstance(row[2], (str, list)):
