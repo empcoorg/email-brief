@@ -307,6 +307,62 @@
       ]
     ]
   ],
+  "PREPAID": {
+    "spend": {
+      "year": "2026",
+      "rows": [
+        [
+          "Acme Topups",
+          51.0,
+          17.0,
+          "100% of prepaid-line spend YTD"
+        ]
+      ]
+    },
+    "report": {
+      "kind": "daily",
+      "date": "2026-03-03",
+      "attention": [
+        [
+          "CHECK",
+          "Balance USD 4.00 short of next round"
+        ]
+      ],
+      "balance": "USD 13.00 (one full round costs USD 17.00)",
+      "next_recharge": "2026-04-02",
+      "last30": "8 of 8 recharges succeeded",
+      "lines": [
+        [
+          "acme-1234",
+          "···1234",
+          "$20 MXN (USD 2)",
+          "2026-02-01",
+          "2026-04-02",
+          "2026-05-01 (59d)",
+          "ok"
+        ],
+        [
+          "northwind-5678",
+          "···5678",
+          "$30 MXN (USD 3)",
+          "2026-03-02",
+          "2026-05-01",
+          "2026-05-31 (89d)",
+          "ok"
+        ],
+        [
+          "cascade-4321",
+          "···4321",
+          "$20 MXN (USD 2)",
+          "2026-02-02",
+          "2026-04-03",
+          "2026-05-02 (60d)",
+          "ok"
+        ]
+      ],
+      "severity": "warn"
+    }
+  },
   "FLIGHTS": {
     "airline": "Northwind Air",
     "conf": "XGGF4",

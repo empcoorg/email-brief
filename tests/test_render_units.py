@@ -513,6 +513,8 @@ def _all_empty():
                     v[kk] = []
                 elif kk in _EMPTY_STRINGS.get(k, ()):
                     v[kk] = ""
+    # no recarga status this window, and no prepaid spend yet
+    p.pop("PREPAID", None)
     return p
 
 
@@ -1198,7 +1200,7 @@ class TestSectionOrderAndOmission(unittest.TestCase):
 
     # The sample has a flight booked, so travel follows High priority.
     ORDER = ["High priority", "Upcoming travel", "Relevant job posts", "Deposits &amp; finances",
-             "VoIP voicemails", "USPS Informed Delivery",
+             "Prepaid lines (recarga)", "VoIP voicemails", "USPS Informed Delivery",
              "Package tracking", "US market", "Cryptocurrency",
              "AI &amp; programming", "Research &amp; publications", "Retail sales"]
 
@@ -1255,7 +1257,7 @@ class TestSectionOrderAndOmission(unittest.TestCase):
         for doc in (f, em):
             self.assertLess(doc.index("Deposits &amp; finances"), doc.index("Upcoming travel"))
             self.assertLess(doc.index("Upcoming travel"), doc.index("VoIP voicemails"))
-        self.assertIn("4. UPCOMING TRAVEL", tx)
+        self.assertIn("5. UPCOMING TRAVEL", tx, "after finances and prepaid lines")
         self.assertIn("2. RELEVANT JOB POSTS", tx)
 
     def test_retail_is_last_and_flights_are_not(self):

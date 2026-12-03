@@ -78,6 +78,12 @@ OPTIONAL_SPEC = {
                                           "- the third field optional - plus an optional note, and an "
                                           "optional \"opening\": spend made this year that no row "
                                           "itemises, for a brief that started mid-year"),
+    "PREPAID": ("obj", ("spend",),
+                "prepaid phone lines (the owner's recarga Worker): build it with "
+                "`python3 -m brief prepaid` - never by hand. \"spend\" is the "
+                "year-to-date total of the top-up charges, carried forward like AI_SPEND; "
+                "\"report\" is present ONLY when a recarga status email arrived in the "
+                "window, and is left out (never reported missing) on every other run"),
     "TRAVEL": ("rows", (6, 7), "non-flight reservations, kept until the date passes: "
                                "(kind, what, when, where, confirmation, link) and an "
                                "optional 7th field naming where it was booked"),
@@ -178,6 +184,32 @@ def validate(payload):
                                 "state, never a placeholder")
             if not all(isinstance(x, str) for x in row):
                 _fail("TRAVEL", f"row {n}: every field must be a string")
+
+    prepaid = payload.get("PREPAID")
+    if prepaid is not None:
+        if not isinstance(prepaid, dict) or not isinstance(prepaid.get("spend"), dict):
+            _fail("PREPAID", "expected {\"spend\": {...}, \"report\": {...}} - build it "
+                             "with `python3 -m brief prepaid`")
+        spend = prepaid["spend"]
+        if not _re.match(r"^\d{4}$", str(spend.get("year", ""))) or not isinstance(spend.get("rows"), list):
+            _fail("PREPAID", "spend needs a four-digit year and a list of rows")
+        for n, row in enumerate(spend["rows"]):
+            if (not isinstance(row, (list, tuple)) or len(row) not in (3, 4)
+                    or not all(isinstance(x, (int, float)) for x in row[1:-1])):
+                _fail("PREPAID", f"spend row {n} must be (service, usd_total, usd_this_window, note)")
+        report = prepaid.get("report")
+        if report is not None:
+            if not isinstance(report, dict) or report.get("severity") not in ("ok", "warn", "neg"):
+                _fail("PREPAID", "report needs a severity of ok, warn or neg")
+            for n, item in enumerate(report.get("attention", [])):
+                if not (isinstance(item, (list, tuple)) and len(item) == 2):
+                    _fail("PREPAID", f"attention item {n} must be [TAG, text]")
+            for n, line in enumerate(report.get("lines", [])):
+                if not (isinstance(line, (list, tuple)) and len(line) == 7):
+                    _fail("PREPAID", f"line {n} must have 7 fields")
+                if not _re.fullmatch(r"\u00b7{3}\d{4}|", str(line[1])):
+                    _fail("PREPAID", f"line {n}: the number must be shown as \u00b7\u00b7\u00b7 and "
+                                     "its last four digits, never in full")
 
     ccy = payload.get("QUOTE_CCY")
     if ccy is not None:

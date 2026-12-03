@@ -112,6 +112,7 @@ def render_all(payload, email_budget=None, text_budget=None, full_url=None,
     globals()["TRAVEL"] = payload.get("TRAVEL") or []
     globals()["SPARKS"] = payload.get("SPARKS") or {}
     globals()["QUOTE_CCY"] = payload.get("QUOTE_CCY") or {}
+    globals()["PREPAID"] = payload.get("PREPAID") or {}
     if full_url and url(full_url) == "#":
         # A refused link would still print its text, so refuse the address
         # outright and let the run see why, instead of shipping a dead link.
@@ -119,6 +120,10 @@ def render_all(payload, email_budget=None, text_budget=None, full_url=None,
     globals()["FULL_URL"] = full_url or ""
     globals()["FILE_STAMP"] = stamp or payload["MAST"].get("file_date") or "brief"
     globals().update(payload)
+    # Every URGENT or CHECK item in a recarga status reaches the action bar with
+    # the same severity - in code, so no run has to remember to copy it there.
+    from .prepaid import action_rows as _prepaid_actions, merge_actions as _merge_actions
+    globals()["ACTIONS"] = _merge_actions(ACTIONS, _prepaid_actions(prepaid_report()))
     globals()["BUILD"] = build_marker(payload)
     _derive()
     fh = _caption_carried_file(file_html())
@@ -564,6 +569,88 @@ def li_lead(text):
 def tdl(label, inner, cls=""):
     return f'<td class="{cls}" data-l="{attr(label)}">{inner}</td>'
 
+PREPAID_TITLE = "Prepaid lines (recarga)"
+PREPAID_LINE_HEAD = ("Line", "Number", "Recharge", "Last", "Next due", "Carrier cutoff", "State")
+
+
+def prepaid_report():
+    """This window's recarga status, or {} when none arrived (then it is never mentioned)."""
+    return (PREPAID or {}).get("report") or {}
+
+
+def prepaid_spend():
+    return (PREPAID or {}).get("spend") or {}
+
+
+def prepaid_rows():
+    return prepaid_spend().get("rows") or []
+
+
+def prepaid_shown():
+    """The section exists when a status arrived or there is a spend total to carry."""
+    return bool(prepaid_report() or prepaid_rows())
+
+
+def prepaid_status_line():
+    r = prepaid_report()
+    return (f"recarga {r.get('kind', '')} status for {r.get('date', '')}").replace("  ", " ")
+
+
+def prepaid_facts():
+    """Balance and next recharge in one line, then the 30-day summary when given."""
+    r = prepaid_report()
+    out = []
+    bits = [f"Top-up balance {r['balance']}" if r.get("balance") else "",
+            f"next recharge {r['next_recharge']}" if r.get("next_recharge") else ""]
+    if any(bits):
+        out.append(" · ".join(b for b in bits if b))
+    if r.get("last30"):
+        out.append(f"Last 30 days: {r['last30']}")
+    return out
+
+
+def prepaid_lines_split():
+    """(lines that need a look, how many are fine). The email and the text copy
+    list only the first; the page shows every line."""
+    lines = prepaid_report().get("lines") or []
+    bad = [ln for ln in lines if str(ln[6]).strip().lower() != "ok"]
+    return bad, len(lines) - len(bad)
+
+
+def prepaid_lines_summary():
+    bad, fine = prepaid_lines_split()
+    total = len(bad) + fine
+    if not total:
+        return ""
+    return (f"All {total} lines ok." if not bad else
+            f"{fine} of {total} lines ok; {len(bad)} need a look:")
+
+
+def prepaid_total():
+    return round(sum(float(r[1]) for r in prepaid_rows()), 2)
+
+
+def prepaid_new_total():
+    return round(sum(float(r[2]) for r in prepaid_rows() if len(r) > 3), 2)
+
+
+def prepaid_caption():
+    year = prepaid_spend().get("year", "")
+    base = (f"Billed {year} to date: {usd_str(prepaid_total())}. Counted from top-up "
+            "receipts as they arrive - earlier charges are not back-dated - and "
+            "reset to $0.00 on 1 January.")
+    note = prepaid_spend().get("note")
+    return base + (" " + note if note else "")
+
+
+def prepaid_spend_line():
+    """The line the next run parses back out of this brief's text copy."""
+    from .prepaid import SPEND_PREFIX
+    from .spend import format_line
+    return format_line(prepaid_spend().get("year", ""),
+                       {r[0]: float(r[1]) for r in prepaid_rows()}, prefix=SPEND_PREFIX)
+
+
 # A leg's status chip is coloured by its first word, so the run writes the
 # status in plain words and the meaning still reaches the reader at a glance.
 STATUS_TONES = (("cancel", "neg"), ("change", "warn"), ("rebook", "warn"),
@@ -997,6 +1084,48 @@ footer{{margin-top:28px;font-size:12.5px;color:var(--ink-3);border-top:1px solid
     if FIN_NOTES:
         o.append('<h3>Bills, statements &amp; notices</h3><ul>' + "".join(li_lead(n) for n in FIN_NOTES) + '</ul>')
     o.append('</div></section>')
+    # Prepaid lines: the recarga Worker's status (only when one arrived in the
+    # window) and what the lines cost this year. Directly after finances.
+    if prepaid_shown():
+        o.append(f'<section><h2><span class="num">{num()}.</span> {e(PREPAID_TITLE)}</h2><div class="card">')
+        rep = prepaid_report()
+        if rep:
+            o.append(f'<p>{sev_chip(rep["severity"])} <b>{e(prepaid_status_line())}</b></p>')
+            if rep.get("attention"):
+                o.append('<ul>' + "".join(
+                    f'<li>{sev_chip({"URGENT": "neg", "CHECK": "warn"}.get(t, "info"))} {e(x)}</li>'
+                    for t, x in rep["attention"]) + '</ul>')
+            else:
+                o.append('<p class="meta">Nothing needs attention.</p>')
+            o.append("".join(f'<p class="meta">{e(x)}</p>' for x in prepaid_facts()))
+            if rep.get("lines"):
+                o.append('<div class="tbl-wrap"><table><thead><tr>'
+                         + "".join(f'<th>{e(h)}</th>' for h in PREPAID_LINE_HEAD)
+                         + '</tr></thead><tbody>')
+                for line in rep["lines"]:
+                    o.append('<tr>' + "".join(
+                        tdl(h, f'<span class="mono">{e(v)}</span>' if h in ("Number", "Last", "Next due") else e(v),
+                            "" if h != "State" else ("c-pos" if str(v).strip().lower() == "ok" else "c-warn"))
+                        for h, v in zip(PREPAID_LINE_HEAD, line)) + '</tr>')
+                o.append('</tbody></table></div>')
+        if prepaid_rows():
+            year = prepaid_spend().get("year", "")
+            o.append(f'<h3>Prepaid lines — billed year to date</h3><div class="tbl-wrap"><table><thead><tr>'
+                     f'<th>Service</th><th style="text-align:right">Billed {e(year)}</th>'
+                     '<th style="text-align:right">New this window</th></tr></thead><tbody>')
+            for row in prepaid_rows():
+                new = float(row[2]) if len(row) > 3 else 0.0
+                o.append('<tr>' + tdl("Service", f'<span class="lead">{e(row[0])}</span>')
+                         + tdl("Billed", f'<span class="mono">{e(usd_str(row[1]))}</span>', "num")
+                         + tdl("New this window", f'<span class="mono dir-neg">{e(usd_str(new))}</span>'
+                               if new else '<span class="muted">nothing new</span>', "num") + '</tr>')
+            new_total = prepaid_new_total()
+            o.append(f'<tr class="sum">' + tdl("Service", f'Total {e(year)}')
+                     + tdl("Billed", f'<span class="mono">{e(usd_str(prepaid_total()))}</span>', "num")
+                     + tdl("New this window", f'<span class="mono">{e(usd_str(new_total))}</span>'
+                           if new_total else '<span class="muted">nothing new</span>', "num") + '</tr>')
+            o.append(f'</tbody></table></div><div class="cap">{e(prepaid_caption())}</div>')
+        o.append('</div></section>')
     # 3 voip
     if not flights_first():
         travel_section()
@@ -2521,7 +2650,11 @@ def layout_note():
 # already close to it.
 EMAIL_BUDGET_BYTES = int(os.environ.get("BRIEF_EMAIL_BUDGET_BYTES", 85 * 1024))
 SHED_ORDER = ("Retail sales", "Research & publications", "AI & programming",
-              "Fed & labor market", "Cryptocurrency", "US market")
+              "Fed & labor market", "Cryptocurrency", "US market",
+              # Last resort: its URGENT and CHECK items are already in the
+              # action bar, the page keeps the card, and the running total
+              # lives in the text copy, which never sheds it.
+              "Prepaid lines (recarga)")
 
 # HOW IT REACHES THE INBOX. A Routine holds an email CONNECTOR, not credentials,
 # and a connector's send tool takes the body only as an inline string - there is
@@ -2582,6 +2715,7 @@ SECTION_KEYS = {
     "High priority": ("HIPRI",),
     "Relevant job posts": ("JOBS_TOP", "JOBS_STATUS", "JOBS_OTHER"),
     "Deposits & finances": ("FIN_SUMMARY", "FIN_MOVES", "FIN_NOTES", "FIN_INTERNAL"),
+    "Prepaid lines (recarga)": ("PREPAID",),
     "Upcoming travel": ("FLIGHTS", "TRAVEL"),
     "VoIP voicemails & texts": ("VOIP",),
     "USPS Informed Delivery": ("USPS", "USPS_SCANS"),
@@ -2981,6 +3115,41 @@ def email_html(budget=None):
     if FIN_NOTES:
         inner += h3("Bills, statements & notices") + '<ul style="margin:8px 0 0;padding-left:20px">' + "".join(em_li(n) for n in FIN_NOTES) + "</ul>"
     o.append(card(inner))
+    if prepaid_shown():
+        inner = h2(f'{sp(f"{num()}.", L["accent"])} {e(PREPAID_TITLE)}')
+        rep = prepaid_report()
+        sevcol_p = {"warn": L["warn"], "neg": L["neg"], "info": L["accent"], "ok": L["pos"]}
+        def chip_p(sev):
+            c = sevcol_p.get(sev, L["ink3"])
+            return (f'<span style="font:600 10px {F_H};text-transform:uppercase;border:1px solid {c};'
+                    f'color:{c};padding:1px 5px;border-radius:4px">{SEV_WORD.get(sev, sev.upper())}</span>')
+        if rep:
+            inner += f'<p>{chip_p(rep["severity"])} <b>{e(prepaid_status_line())}</b></p>'
+            if rep.get("attention"):
+                inner += ul([f'{chip_p({"URGENT": "neg", "CHECK": "warn"}.get(t, "info"))} {e(x)}'
+                             for t, x in rep["attention"]])
+            else:
+                inner += f'<div style="color:{L["ink3"]};font-style:italic">Nothing needs attention.</div>'
+            inner += "".join(f'<p style="font-size:13px;color:{L["ink3"]}">{e(x)}</p>' for x in prepaid_facts())
+            if prepaid_lines_summary():
+                inner += f'<p style="font-size:13px">{e(prepaid_lines_summary())}</p>'
+            bad = prepaid_lines_split()[0]
+            if bad:
+                inner += ul([f'<b>{e(ln[0])}</b> <span style="font-family:{F_M}">{e(ln[1])}</span> · '
+                             f'{sp(e(ln[6]), L["warn"])} · next due {e(ln[4])} · cutoff {e(ln[5])}'
+                             for ln in bad])
+        if prepaid_rows():
+            # The page carries the table; the email states the same figures in a
+            # line, because it is charged by the byte and the bar cannot afford it.
+            year = prepaid_spend().get("year", "")
+            parts = "; ".join(f"{r[0]} {usd_str(r[1])}" for r in prepaid_rows())
+            new_total = prepaid_new_total()
+            inner += (f'<p style="font-size:14px">{lead("Billed " + str(year) + " to date: " + usd_str(prepaid_total()))}'
+                      f' {small("(" + e(parts) + ")")}'
+                      + (f' · {sp(e(usd_str(new_total)), L["neg"])} new this window' if new_total else
+                         f' · {muted("nothing new this window")}') + '</p>')
+        o.append(card(inner))
+        mark(PREPAID_TITLE)
     # 3 voip
     if not flights_first():
         travel_section()
@@ -3142,7 +3311,9 @@ TEXT_BUDGET_BYTES = int(os.environ.get("BRIEF_TEXT_BUDGET_BYTES", 10 * 1024))
 TEXT_LAST_RESORT = ("SOURCES", "DOMAIN ALLOWLIST", "RETAIL", "PACKAGE TRACKING",
                     "USPS INFORMED DELIVERY", "VOIP VOICEMAILS", "UPCOMING TRAVEL",
                     "RELEVANT JOB POSTS", "DEPOSITS & FINANCES")
-TEXT_NEVER_SHED = ("MORNING BRIEF", "NEEDS YOU TODAY", "HIGH PRIORITY")
+TEXT_NEVER_SHED = ("MORNING BRIEF", "NEEDS YOU TODAY", "HIGH PRIORITY",
+                   # carries the machine-readable YTD line the next run reads back
+                   "PREPAID LINES")
 
 # Section headings in the text edition are bare uppercase lines.
 _TEXT_HEADING = _re.compile(r"^(?:\d+\. )?[A-Z][A-Z0-9 &,'()\u2014-]{3,}$", _re.M)
@@ -3299,6 +3470,31 @@ def plain_text(budget=None):
         A("  " + spend_line())
     if FIN_INTERNAL: A(f"Transfers between own accounts: {FIN_INTERNAL}")
     for n in FIN_NOTES: A(f"  - {n}")
+    if prepaid_shown():
+        A(""); A(f"{tnum()}. PREPAID LINES (RECARGA)")
+        rep = prepaid_report()
+        if rep:
+            A(f"[{SEV_WORD.get(rep['severity'], rep['severity'].upper())}] {prepaid_status_line()}")
+            for tag, text in rep.get("attention", []):
+                A(f"  - [{tag}] {text}")
+            if not rep.get("attention"):
+                A("  Nothing needs attention.")
+            for line in prepaid_facts():
+                A(f"  {line}")
+            if prepaid_lines_summary():
+                A(f"  {prepaid_lines_summary()}")
+            for ln in prepaid_lines_split()[0]:
+                A(f"  - {ln[0]} {ln[1]} · {ln[2]} · last {ln[3]} · next {ln[4]} · cutoff {ln[5]} · {ln[6]}")
+        if prepaid_rows():
+            A(f"Prepaid lines — billed year to date ({prepaid_spend().get('year', '')}):")
+            for row in prepaid_rows():
+                new = float(row[2]) if len(row) > 3 else 0.0
+                A(f"  - {row[0]}: {usd_str(row[1])} year to date"
+                  + (f", {usd_str(new)} billed in this window" if new else ", nothing new in this window"))
+            A(f"  = Total {prepaid_spend().get('year', '')}: {usd_str(prepaid_total())}")
+            A("  " + prepaid_caption())
+            # Machine-readable: tomorrow's brief reads this line back.
+            A("  " + prepaid_spend_line())
     if not flights_first():
         travel_section()
     A(""); A(f"{tnum()}. VOIP VOICEMAILS & TEXTS")

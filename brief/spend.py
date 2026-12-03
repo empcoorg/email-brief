@@ -28,7 +28,11 @@ LINE_PREFIX = "AI spend YTD"
 OPENING = " | opening $"
 # The line is indented inside the brief's finances section, and a mail client
 # may have quoted it - so it is matched anywhere on its line, not at the margin.
-_LINE = _re.compile(rf"^[>\s]*{LINE_PREFIX} (?P<year>\d{{4}}): (?P<body>.*?)\s*$", _re.M)
+def _line_re(prefix):
+    return _re.compile(rf"^[>\s]*{_re.escape(prefix)} (?P<year>\d{{4}}): (?P<body>.*?)\s*$", _re.M)
+
+
+_LINE = _line_re(LINE_PREFIX)
 # "Acme AI $120.00" - a service name may contain spaces, the amount never does
 _ENTRY = _re.compile(r"^(?P<service>.+?) \$(?P<amount>-?[\d,]+\.?\d*)$")
 
@@ -42,7 +46,7 @@ def year_of(today):
     return m.group(1)
 
 
-def parse_line(text):
+def parse_line(text, prefix=LINE_PREFIX):
     """(year, {service: amount}, opening) from a brief's text copy.
 
     The last such line wins: a quoted older brief cannot displace this one's.
@@ -57,7 +61,7 @@ def parse_line(text):
     (None, {}, 0.0)
     """
     last = None
-    for m in _LINE.finditer(str(text or "")):
+    for m in (_LINE if prefix == LINE_PREFIX else _line_re(prefix)).finditer(str(text or "")):
         last = m
     if last is None:
         return None, {}, 0.0
@@ -76,12 +80,12 @@ def parse_line(text):
             continue
         entry = _ENTRY.match(part)
         if not entry:
-            raise ValueError(f"cannot read {part!r} in the {LINE_PREFIX} line")
+            raise ValueError(f"cannot read {part!r} in the {prefix} line")
         totals[entry.group("service").strip()] = float(entry.group("amount").replace(",", ""))
     return last.group("year"), totals, opening
 
 
-def format_line(year, totals, opening=0.0):
+def format_line(year, totals, opening=0.0, prefix=LINE_PREFIX):
     """The machine-readable line the next run reads back.
 
     >>> format_line("2026", {"Northwind AI": 18.5, "Acme AI": 120.0})
@@ -91,13 +95,13 @@ def format_line(year, totals, opening=0.0):
     """
     tail = f"{OPENING}{float(opening):,.2f}" if opening else ""
     if not totals:
-        return f"{LINE_PREFIX} {year}: nothing yet{tail}"
+        return f"{prefix} {year}: nothing yet{tail}"
     body = "; ".join(f"{s} ${totals[s]:,.2f}" for s in sorted(totals))
-    return f"{LINE_PREFIX} {year}: {body}{tail}"
+    return f"{prefix} {year}: {body}{tail}"
 
 
 def accumulate(previous_text, charges, today, basis=None, basis_year=None,
-               total_basis=None, total_basis_year=None):
+               total_basis=None, total_basis_year=None, prefix=LINE_PREFIX):
     """Totals for today's brief: carried forward, plus this run's charges.
 
     `charges` is [(service, amount_usd)] for billing that arrived in THIS
@@ -109,7 +113,7 @@ def accumulate(previous_text, charges, today, basis=None, basis_year=None,
     `added(charges)` for what this window alone billed, which the brief plots.
     """
     year = year_of(today)
-    prev_year, carried, opening = parse_line(previous_text)
+    prev_year, carried, opening = parse_line(previous_text, prefix)
     if prev_year != year:
         carried, opening = {}, 0.0            # 1 January: the count starts again
     if not opening and total_basis and (total_basis_year is None or str(total_basis_year) == year):
@@ -142,7 +146,7 @@ def added(charges):
     return out
 
 
-def rows(totals, new=None):
+def rows(totals, new=None, what="AI spend"):
     """Payload rows, largest first: (service, total, this window, share note).
 
     The third field is what arrived in THIS window, which is what the brief
@@ -156,6 +160,6 @@ def rows(totals, new=None):
     new = new or {}
     out = []
     for service, total in sorted(totals.items(), key=lambda kv: (-kv[1], kv[0])):
-        share = f"{round(100 * total / grand)}% of AI spend YTD" if grand else "no charges yet"
+        share = f"{round(100 * total / grand)}% of {what} YTD" if grand else "no charges yet"
         out.append([service, round(float(total), 2), round(float(new.get(service, 0.0)), 2), share])
     return out

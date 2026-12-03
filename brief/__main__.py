@@ -4,6 +4,7 @@
     python3 -m brief validate payload.json
     python3 -m brief expired artifacts.txt sent/ --today 2026-09-13
     python3 -m brief ai-spend --previous morning.txt --today 2026-09-15 --add "Acme AI=20.00"
+    python3 -m brief prepaid --status recarga.json --previous morning.txt --today 2026-09-15
 
 `render` writes morning-brief-<date>.html, email.html and email.txt, then
 prints the paths and the email's size against the 85 KB send budget.
@@ -77,6 +78,63 @@ def _pairs(items, what):
         except ValueError:
             raise ValueError(f"{what} {item!r}: {amount!r} is not a number") from None
     return out
+
+
+def _read_status(path):
+    """The status email's text from a file: plain text, or a saved get_message result."""
+    raw = open(path, encoding="utf-8").read()
+    start = raw.find("{")
+    if start != -1:
+        try:
+            data, _ = json.JSONDecoder().raw_decode(raw[start:])
+            if isinstance(data, dict) and (data.get("plaintextBody") or data.get("plaintext_body")):
+                return data.get("plaintextBody") or data.get("plaintext_body")
+        except ValueError:
+            pass
+    return raw
+
+
+def _prepaid(a):
+    """The payload's PREPAID block: this window's recarga status, if any, and YTD spend."""
+    from .prepaid import SPEND_PREFIX, SPEND_WHAT, StatusError, action_rows, parse_status
+    from .spend import accumulate, added, format_line, rows
+    previous = ""
+    try:
+        if a.previous:
+            with open(a.previous, encoding="utf-8") as fh:
+                previous = fh.read()
+        report = parse_status(_read_status(a.status)) if a.status else None
+    except OSError as ex:
+        print(f"cannot read {ex.filename}: {ex.strerror}", file=sys.stderr)
+        return 2
+    except StatusError as ex:
+        print(f"{a.status}: {ex}", file=sys.stderr)
+        return 2
+    try:
+        charges = _pairs(a.add, "--add")
+        year, totals, carried, _ = accumulate(previous, charges, a.today, prefix=SPEND_PREFIX)
+    except ValueError as ex:
+        print(f"cannot total prepaid-line spend: {ex}", file=sys.stderr)
+        return 2
+    block = {"spend": {"year": year, "rows": rows(totals, added(charges), SPEND_WHAT)}}
+    if a.note:
+        block["spend"]["note"] = a.note
+    if report:
+        block["report"] = report
+    with open(a.out, "w", encoding="utf-8") as fh:
+        json.dump(block, fh, ensure_ascii=False, indent=1)
+    print(f"wrote {a.out}")
+    if report:
+        print(f"  status {report['kind']} {report['date']}: {report['severity']}, "
+              f"{len(report['attention'])} item(s) need attention, {len(report['lines'])} line(s)")
+        for row in action_rows(report):
+            print(f"  -> action bar ({row[0]}): {row[1]}")
+    else:
+        print("  no status email in this window — the section shows the spend total only")
+    print("  " + (f"carried forward ({carried})" if carried else "nothing carried forward"))
+    print("  " + format_line(year, totals, prefix=SPEND_PREFIX))
+    print("Put the contents of the file into the payload as PREPAID.")
+    return 0
 
 
 def _ai_spend(a):
@@ -641,6 +699,20 @@ def main(argv=None):
     sp_.add_argument("--note", help="one line shown under the table")
     sp_.add_argument("-o", "--out", default="ai_spend.json", help="where to write the block")
 
+    pp = sub.add_parser("prepaid",
+                        help="read the recarga status email and carry prepaid-line spend "
+                             "forward; writes the payload's PREPAID block")
+    pp.add_argument("--status", help="the recarga status email in this window, as text or a "
+                                     "saved get_message result (omit when none arrived)")
+    pp.add_argument("--previous", help="the previous brief's text copy, which carries its "
+                                       "'Prepaid lines spend YTD' line")
+    pp.add_argument("--today", required=True, help="the run's date, YYYY-MM-DD")
+    pp.add_argument("--add", action="append", metavar="SERVICE=USD", default=[],
+                    help="a prepaid-line charge (a top-up of the recharge balance) that arrived in "
+                         "THIS window only; repeatable")
+    pp.add_argument("--note", help="one line shown under the spend table")
+    pp.add_argument("-o", "--out", default="prepaid.json", help="where to write the block")
+
     xr = sub.add_parser("expired",
                         help="which published brief pages are past retention? "
                              "prints their URLs; exit 0 some, 3 none")
@@ -664,6 +736,9 @@ def main(argv=None):
 
     if a.cmd == "ai-spend":
         return _ai_spend(a)
+
+    if a.cmd == "prepaid":
+        return _prepaid(a)
 
     if a.cmd == "expired":
         return _expired(a.sources, a.today)

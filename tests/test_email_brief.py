@@ -66,16 +66,16 @@ class TestGeneratorOutputs(unittest.TestCase):
         """Every section carries a number, research cards included: a reader
         who sees 7 then an unnumbered card then 8 is looking for the gap."""
         nums = re.findall(r'<span class="num">(\d+)\.</span>', self.r["page"])
-        self.assertEqual(nums, [str(i) for i in range(1, 14)],
-                         "file sections must be numbered 1..13 in order")
+        self.assertEqual(nums, [str(i) for i in range(1, 15)],
+                         "file sections must be numbered 1..14 in order")
 
     def test_sections_in_email_and_text(self):
         # the numbered standing sections are never shed — only research cards are
         for i in range(1, 8):
             self.assertIn(f">{i}.</span>", self.r["email"], f"email missing section {i}")
         for line in ("1. HIGH PRIORITY", "2. UPCOMING TRAVEL",
-                     "3. RELEVANT JOB POSTS", "6. USPS INFORMED DELIVERY",
-                     "PACKAGE TRACKING", "13. RETAIL SALES"):
+                     "3. RELEVANT JOB POSTS", "5. PREPAID LINES (RECARGA)",
+                     "7. USPS INFORMED DELIVERY", "PACKAGE TRACKING", "14. RETAIL SALES"):
             self.assertIn(line, self.r["text"])
 
     # (heading in the file, heading in the email, heading in the plain text)
@@ -84,6 +84,7 @@ class TestGeneratorOutputs(unittest.TestCase):
         ("Relevant job posts", "Relevant job posts", "RELEVANT JOB POSTS"),
         ("Deposits &amp; finances", "Deposits &amp; finances", "DEPOSITS & FINANCES"),
         ("Upcoming travel", "Upcoming travel", "UPCOMING TRAVEL"),
+        ("Prepaid lines (recarga)", "Prepaid lines (recarga)", "PREPAID LINES (RECARGA)"),
         ("VoIP voicemails", "VoIP voicemails", "VOIP VOICEMAILS"),
         ("USPS Informed Delivery", "USPS Informed Delivery", "USPS INFORMED DELIVERY"),
         ("Package tracking", "Package tracking", "PACKAGE TRACKING"),
@@ -286,7 +287,7 @@ class TestGeneratorOutputs(unittest.TestCase):
         page, tx = self.r["page"], self.r["text"]
         self.assertLess(page.index("US market"), page.index("Retail sales"))
         self.assertLess(page.index("Research &amp; publications"), page.index("Retail sales"))
-        self.assertLess(tx.index("US MARKET"), tx.index("13. RETAIL SALES"))
+        self.assertLess(tx.index("US MARKET"), tx.index("14. RETAIL SALES"))
 
     def test_every_ranked_lead_carries_a_fit_tier(self):
         """A row with no badge is the symptom of the renderer guessing fit from
