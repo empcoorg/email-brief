@@ -208,8 +208,9 @@ LEDGER_PREFIX = "Prepaid ledger"
 KINDS = ("recharge", "funding")
 _USD = _re.compile(r"USD\s*\$?\s*(?P<usd>\d+(?:\.\d+)?)", _re.I)
 _REF = _re.compile(r"\b(?:ref|txn|transaction|receipt|id)\b[\s#:=]*(?P<ref>[A-Za-z0-9][\w-]{2,})", _re.I)
-_LEDGER = _re.compile(rf"^[>\s]*{LEDGER_PREFIX} (?P<year>\d{{4}}): (?P<body>.*?)\s*$", _re.M)
-_ENTRY = _re.compile(r"^(?P<kind>[rf])(?P<line>\d{0,4})@(?P<md>\d{4})=(?P<usd>\d+(?:\.\d+)?)"
+def _ledger_re(prefix):
+    return _re.compile(rf"^[>\s]*{_re.escape(prefix)} (?P<year>\d{{4}}): (?P<body>.*?)\s*$", _re.M)
+_ENTRY = _re.compile(r"^(?P<kind>[rf])(?P<line>\d{0,4})@(?P<md>\d{4})=(?P<usd>-?\d+(?:\.\d+)?)"
                      r"(?:#(?P<ref>[^~;]+))?(?:~(?P<source>[^;]+))?$")
 
 
@@ -312,7 +313,7 @@ def merge(ledger, new):
     return out, added
 
 
-def format_ledger(year, ledger):
+def format_ledger(year, ledger, prefix=LEDGER_PREFIX):
     """The machine-readable line the next run reads back.
 
     >>> format_ledger("2026", [txn("2026-02-01", 2, "1234", source="recarga"),
@@ -329,17 +330,17 @@ def format_ledger(year, ledger):
         if t["source"] != "recarga":
             e += "~" + t["source"]
         parts.append(e)
-    return f"{LEDGER_PREFIX} {year}: " + ("; ".join(parts) or "nothing yet")
+    return f"{prefix} {year}: " + ("; ".join(parts) or "nothing yet")
 
 
-def parse_ledger(text):
+def parse_ledger(text, prefix=LEDGER_PREFIX):
     """(year, ledger) from a brief's text copy; the last such line wins.
 
     >>> parse_ledger("x\\nPrepaid ledger 2026: r1234@0201=2.00; f@0302=17.00#SAMPLE-1~Acme Topups")[1][1]["source"]
     'Acme Topups'
     """
     last = None
-    for m in _LEDGER.finditer(str(text or "")):
+    for m in _ledger_re(prefix).finditer(str(text or "")):
         last = m
     if last is None:
         return None, []
@@ -350,7 +351,7 @@ def parse_ledger(text):
             continue
         m = _ENTRY.match(part)
         if not m:
-            raise ValueError(f"cannot read {part!r} in the {LEDGER_PREFIX} line")
+            raise ValueError(f"cannot read {part!r} in the {prefix} line")
         out.append(txn(f'{year}-{m["md"][:2]}-{m["md"][2:]}', m["usd"], m["line"], m["ref"] or "",
                        "recharge" if m["kind"] == "r" else "funding", m["source"] or "recarga"))
     return year, out

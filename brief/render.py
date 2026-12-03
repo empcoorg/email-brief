@@ -113,6 +113,7 @@ def render_all(payload, email_budget=None, text_budget=None, full_url=None,
     globals()["SPARKS"] = payload.get("SPARKS") or {}
     globals()["QUOTE_CCY"] = payload.get("QUOTE_CCY") or {}
     globals()["PREPAID"] = payload.get("PREPAID") or {}
+    globals()["TELECOM"] = payload.get("TELECOM") or {}
     if full_url and url(full_url) == "#":
         # A refused link would still print its text, so refuse the address
         # outright and let the run see why, instead of shipping a dead link.
@@ -665,6 +666,37 @@ def prepaid_spend_line():
     return format_ledger(prepaid_spend().get("year", ""), ledger)
 
 
+from .telecom import TITLE as TELECOM_TITLE
+
+
+def telecom_rows():
+    return (TELECOM or {}).get("rows") or []
+
+
+def telecom_total():
+    return round(sum(float(r[1]) for r in telecom_rows()), 2)
+
+
+def telecom_new_total():
+    return round(sum(float(r[2]) for r in telecom_rows() if len(r) > 3), 2)
+
+
+def telecom_caption():
+    year = (TELECOM or {}).get("year", "")
+    base = (f"Paid to telecom vendors in {year}: {usd_str(telecom_total())} - VoIP and SMS, "
+            "telephony APIs, recharge-service top-ups and carriers. Each charge is counted "
+            "once however many emails report it; reset to $0.00 on 1 January. A recharge "
+            "service's top-ups appear here as money paid, and under Prepaid lines as "
+            "funding - the same payment, never added twice within either section.")
+    note = (TELECOM or {}).get("note")
+    return base + (" " + note if note else "")
+
+
+def telecom_line():
+    from .telecom import line
+    return line((TELECOM or {}).get("year", ""), (TELECOM or {}).get("ledger") or [])
+
+
 # A leg's status chip is coloured by its first word, so the run writes the
 # status in plain words and the meaning still reaches the reader at a glance.
 STATUS_TONES = (("cancel", "neg"), ("change", "warn"), ("rebook", "warn"),
@@ -1144,6 +1176,26 @@ footer{{margin-top:28px;font-size:12.5px;color:var(--ink-3);border-top:1px solid
         if prepaid_spend_shown():
             o.append(f'<div class="cap">{e(prepaid_caption())}</div>')
         o.append('</div></section>')
+    if telecom_rows():
+        year = (TELECOM or {}).get("year", "")
+        o.append(f'<section><h2><span class="num">{num()}.</span> {e(TELECOM_TITLE)}</h2><div class="card">'
+                 '<div class="tbl-wrap"><table><thead><tr><th>Vendor</th>'
+                 f'<th style="text-align:right">Paid {e(year)}</th>'
+                 '<th style="text-align:right">New this window</th><th>Share</th></tr></thead><tbody>')
+        for row in telecom_rows():
+            new = float(row[2]) if len(row) > 3 else 0.0
+            o.append('<tr>' + tdl("Vendor", f'<span class="lead">{e(row[0])}</span>')
+                     + tdl("Paid", f'<span class="mono">{e(usd_str(row[1]))}</span>', "num")
+                     + tdl("New this window", f'<span class="mono dir-neg">{e(usd_str(new))}</span>'
+                           if new else '<span class="muted">nothing new</span>', "num")
+                     + tdl("Share", f'<span class="meta">{e(row[-1])}</span>') + '</tr>')
+        new_total = telecom_new_total()
+        o.append('<tr class="sum">' + tdl("Vendor", f'Total {e(year)}')
+                 + tdl("Paid", f'<span class="mono">{e(usd_str(telecom_total()))}</span>', "num")
+                 + tdl("New this window", f'<span class="mono">{e(usd_str(new_total))}</span>'
+                       if new_total else '<span class="muted">nothing new</span>', "num")
+                 + tdl("Share", '<span class="meta">all vendors above</span>') + '</tr>')
+        o.append(f'</tbody></table></div><div class="cap">{e(telecom_caption())}</div></div></section>')
     # 3 voip
     if not flights_first():
         travel_section()
@@ -2672,7 +2724,7 @@ SHED_ORDER = ("Retail sales", "Research & publications", "AI & programming",
               # Last resort: its URGENT and CHECK items are already in the
               # action bar, the page keeps the card, and the running total
               # lives in the text copy, which never sheds it.
-              "Prepaid lines")
+              "Telecommunications expense", "Prepaid lines")
 
 # HOW IT REACHES THE INBOX. A Routine holds an email CONNECTOR, not credentials,
 # and a connector's send tool takes the body only as an inline string - there is
@@ -2734,6 +2786,7 @@ SECTION_KEYS = {
     "Relevant job posts": ("JOBS_TOP", "JOBS_STATUS", "JOBS_OTHER"),
     "Deposits & finances": ("FIN_SUMMARY", "FIN_MOVES", "FIN_NOTES", "FIN_INTERNAL"),
     "Prepaid lines": ("PREPAID",),
+    "Telecommunications expense": ("TELECOM",),
     "Upcoming travel": ("FLIGHTS", "TRAVEL"),
     "VoIP voicemails & texts": ("VOIP",),
     "USPS Informed Delivery": ("USPS", "USPS_SCANS"),
@@ -3171,6 +3224,18 @@ def email_html(budget=None):
                          if funding else "") + '</p>')
         o.append(card(inner))
         mark(PREPAID_TITLE)
+    if telecom_rows():
+        year = (TELECOM or {}).get("year", "")
+        inner = h2(f'{sp(f"{num()}.", L["accent"])} {e(TELECOM_TITLE)}')
+        new_total = telecom_new_total()
+        inner += (f'<p style="font-size:14px">{lead("Paid " + str(year) + ": " + usd_str(telecom_total()))}'
+                  + (f' · {sp(e(usd_str(new_total)), L["neg"])} new this window' if new_total
+                     else f' · {muted("nothing new this window")}') + '</p>')
+        inner += ul([f'{lead(r[0])} <span style="font-family:{F_M}">{e(usd_str(r[1]))}</span>'
+                     + (f' {small("(+" + e(usd_str(r[2])) + " new)")}' if len(r) > 3 and r[2] else "")
+                     for r in telecom_rows()])
+        o.append(card(inner))
+        mark(TELECOM_TITLE)
     # 3 voip
     if not flights_first():
         travel_section()
@@ -3334,7 +3399,7 @@ TEXT_LAST_RESORT = ("SOURCES", "DOMAIN ALLOWLIST", "RETAIL", "PACKAGE TRACKING",
                     "RELEVANT JOB POSTS", "DEPOSITS & FINANCES")
 TEXT_NEVER_SHED = ("MORNING BRIEF", "NEEDS YOU TODAY", "HIGH PRIORITY",
                    # carries the machine-readable YTD line the next run reads back
-                   "PREPAID LINES")
+                   "PREPAID LINES", "TELECOMMUNICATIONS EXPENSE")
 
 # Section headings in the text edition are bare uppercase lines.
 _TEXT_HEADING = _re.compile(r"^(?:\d+\. )?[A-Z][A-Z0-9 &,'()\u2014-]{3,}$", _re.M)
@@ -3516,6 +3581,17 @@ def plain_text(budget=None):
             A("  " + prepaid_caption())
             # Machine-readable: tomorrow's brief reads this line back.
             A("  " + prepaid_spend_line())
+    if telecom_rows():
+        year = (TELECOM or {}).get("year", "")
+        A(""); A(f"{tnum()}. TELECOMMUNICATIONS EXPENSE")
+        for row in telecom_rows():
+            new = float(row[2]) if len(row) > 3 else 0.0
+            A(f"  - {row[0]}: {usd_str(row[1])} in {year}"
+              + (f", {usd_str(new)} paid in this window" if new else ", nothing new in this window"))
+        A(f"  = Total {year}: {usd_str(telecom_total())}")
+        A("  " + telecom_caption())
+        # Machine-readable: tomorrow's brief reads this line back.
+        A("  " + telecom_line())
     if not flights_first():
         travel_section()
     A(""); A(f"{tnum()}. VOIP VOICEMAILS & TEXTS")

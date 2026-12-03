@@ -6,6 +6,8 @@
     python3 -m brief ai-spend --previous morning.txt --today 2026-09-15 --add "Acme AI=20.00"
     python3 -m brief prepaid --status recarga.json --previous morning.txt --today 2026-09-15 \\
         --receipt "date=2026-09-14;usd=17.00;ref=SAMPLE-1;kind=funding;source=Acme Topups"
+    python3 -m brief telecom --previous morning.txt --today 2026-09-15 \\
+        --charge "date=2026-09-14;usd=25.00;vendor=Example Voice;ref=MOCK-1"
 
 `render` writes morning-brief-<date>.html, email.html and email.txt, then
 prints the paths and the email's size against the 85 KB send budget.
@@ -162,6 +164,41 @@ def _prepaid(a):
               "they fund the recharges above)")
     print("  " + format_ledger(year, ledger))
     print("Put the contents of the file into the payload as PREPAID.")
+    return 0
+
+
+def _telecom(a):
+    """The payload's TELECOM block: this year's telecom charges, each counted once."""
+    from .spend import rows, year_of
+    from .telecom import WHAT, carry, line, parse_charge, totals
+    previous = ""
+    try:
+        year = year_of(a.today)
+        if a.previous:
+            with open(a.previous, encoding="utf-8") as fh:
+                previous = fh.read()
+        charges = [parse_charge(c) for c in a.charge]
+        ledger, added = carry(previous, charges, year)
+    except OSError as ex:
+        print(f"cannot read {ex.filename}: {ex.strerror}", file=sys.stderr)
+        return 2
+    except ValueError as ex:
+        print(f"cannot build TELECOM: {ex}", file=sys.stderr)
+        return 2
+    new = {}
+    for t in added:
+        new[t["source"]] = round(new.get(t["source"], 0.0) + t["usd"], 2)
+    block = {"year": year, "rows": rows(totals(ledger, year), new, WHAT), "ledger": ledger}
+    if a.note:
+        block["note"] = a.note
+    with open(a.out, "w", encoding="utf-8") as fh:
+        json.dump(block, fh, ensure_ascii=False, indent=1)
+    print(f"wrote {a.out} — {len(charges)} charge(s) seen, {len(added)} new, "
+          f"{len(charges) - len(added)} already counted")
+    for vendor, total, this_window, _ in block["rows"]:
+        print(f"  {vendor}: ${total:,.2f}" + (f" (+${this_window:,.2f} new)" if this_window else ""))
+    print("  " + line(year, ledger))
+    print("Put the contents of the file into the payload as TELECOM.")
     return 0
 
 
@@ -744,6 +781,19 @@ def main(argv=None):
     pp.add_argument("--note", help="one line shown under the spend table")
     pp.add_argument("-o", "--out", default="prepaid.json", help="where to write the block")
 
+    tc = sub.add_parser("telecom",
+                        help="carry telecom charges forward, each counted once; writes the "
+                             "payload's TELECOM block")
+    tc.add_argument("--previous", help="the previous brief's text copy, which carries its "
+                                       "'Telecom ledger' line")
+    tc.add_argument("--today", required=True, help="the run's date, YYYY-MM-DD")
+    tc.add_argument("--charge", action="append", metavar="FIELDS", default=[],
+                    help='a telecom charge from the mailbox: "date=YYYY-MM-DD;usd=12.34;'
+                         'vendor=…;ref=…" (repeatable). A charge the ledger already holds '
+                         "is skipped, so passing it again is safe")
+    tc.add_argument("--note", help="one line shown under the table")
+    tc.add_argument("-o", "--out", default="telecom.json", help="where to write the block")
+
     xr = sub.add_parser("expired",
                         help="which published brief pages are past retention? "
                              "prints their URLs; exit 0 some, 3 none")
@@ -767,6 +817,9 @@ def main(argv=None):
 
     if a.cmd == "ai-spend":
         return _ai_spend(a)
+
+    if a.cmd == "telecom":
+        return _telecom(a)
 
     if a.cmd == "prepaid":
         return _prepaid(a)

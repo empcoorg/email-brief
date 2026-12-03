@@ -88,6 +88,13 @@ OPTIONAL_SPEC = {
                 "a balance top-up is --receipt kind=funding, shown but never added; "
                 "\"report\" is present ONLY when a recarga status email arrived in the "
                 "window, and is left out (never reported missing) on every other run"),
+    "TELECOM": ("obj", ("year", "rows"),
+                "telecommunications expense this year, by vendor - VoIP and SMS providers, "
+                "telephony APIs, prepaid-recharge services (their balance top-ups count here), "
+                "mobile carriers: build it with `python3 -m brief telecom --previous <last "
+                "brief's text> --today <date> --charge \"date=;usd=;vendor=;ref=\" ...`, "
+                "passing EVERY telecom charge found in the window. Charges are a ledger "
+                "carried in the text copy, so a charge passed twice counts once"),
     "TRAVEL": ("rows", (6, 7), "non-flight reservations, kept until the date passes: "
                                "(kind, what, when, where, confirmation, link) and an "
                                "optional 7th field naming where it was booked"),
@@ -188,6 +195,20 @@ def validate(payload):
                                 "state, never a placeholder")
             if not all(isinstance(x, str) for x in row):
                 _fail("TRAVEL", f"row {n}: every field must be a string")
+
+    telecom = payload.get("TELECOM")
+    if telecom is not None:
+        if not isinstance(telecom, dict) or not _re.match(r"^\d{4}$", str(telecom.get("year", ""))):
+            _fail("TELECOM", "expected {year, rows, ledger} - build it with `python3 -m brief telecom`")
+        for n, row in enumerate(telecom.get("rows") or []):
+            if (not isinstance(row, (list, tuple)) or len(row) not in (3, 4)
+                    or not all(isinstance(x, (int, float)) for x in row[1:-1])):
+                _fail("TELECOM", f"row {n} must be (vendor, usd_total, usd_this_window, note)")
+        for n, t in enumerate(telecom.get("ledger") or []):
+            if (not isinstance(t, dict) or not isinstance(t.get("usd"), (int, float))
+                    or not _re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(t.get("date", "")))
+                    or not t.get("source")):
+                _fail("TELECOM", f"ledger entry {n} must be {{date, usd, source (vendor), ref}}")
 
     prepaid = payload.get("PREPAID")
     if prepaid is not None:

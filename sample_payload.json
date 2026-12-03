@@ -422,6 +422,85 @@
       "severity": "warn"
     }
   },
+  "TELECOM": {
+    "year": "2026",
+    "rows": [
+      [
+        "Example Voice",
+        50.0,
+        25.0,
+        "46% of telecom spend YTD"
+      ],
+      [
+        "Acme Topups",
+        34.0,
+        17.0,
+        "31% of telecom spend YTD"
+      ],
+      [
+        "Northwind Voice API",
+        20.0,
+        0.0,
+        "18% of telecom spend YTD"
+      ],
+      [
+        "Northwind Mobile",
+        5.0,
+        5.0,
+        "5% of telecom spend YTD"
+      ]
+    ],
+    "ledger": [
+      {
+        "kind": "recharge",
+        "line": "",
+        "date": "2026-01-15",
+        "usd": 25.0,
+        "ref": "MOCK-VOIP-1",
+        "source": "Example Voice"
+      },
+      {
+        "kind": "recharge",
+        "line": "",
+        "date": "2026-01-28",
+        "usd": 17.0,
+        "ref": "SAMPLE-TOPUP-1",
+        "source": "Acme Topups"
+      },
+      {
+        "kind": "recharge",
+        "line": "",
+        "date": "2026-02-01",
+        "usd": 20.0,
+        "ref": "MOCK-API-1",
+        "source": "Northwind Voice API"
+      },
+      {
+        "kind": "recharge",
+        "line": "",
+        "date": "2026-02-20",
+        "usd": 5.0,
+        "ref": "DEMO-CARRIER-5",
+        "source": "Northwind Mobile"
+      },
+      {
+        "kind": "recharge",
+        "line": "",
+        "date": "2026-03-02",
+        "usd": 17.0,
+        "ref": "SAMPLE-TOPUP-2",
+        "source": "Acme Topups"
+      },
+      {
+        "kind": "recharge",
+        "line": "",
+        "date": "2026-03-02",
+        "usd": 25.0,
+        "ref": "MOCK-VOIP-2",
+        "source": "Example Voice"
+      }
+    ]
+  },
   "FLIGHTS": {
     "airline": "Northwind Air",
     "conf": "XGGF4",
