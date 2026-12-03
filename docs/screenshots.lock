@@ -11,4 +11,4 @@
 # This hashes the rendered HTML, not the pixels, because font rasterisation
 # differs between macOS and the Linux CI runner - a pixel comparison would fail
 # on every run regardless of whether anything actually changed.
-sha256 = 6ceb4f251b1e9ea225ac3574c69a203cc6acd21979554f0b73fe25380243c5b0
+sha256 = b379a92d84af00de43b9a4fcceb0dc59ed5d02df59abcd24b33555145796b9e0

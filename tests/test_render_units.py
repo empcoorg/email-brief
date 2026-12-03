@@ -1200,7 +1200,7 @@ class TestSectionOrderAndOmission(unittest.TestCase):
 
     # The sample has a flight booked, so travel follows High priority.
     ORDER = ["High priority", "Upcoming travel", "Relevant job posts", "Deposits &amp; finances",
-             "Prepaid lines (recarga)", "VoIP voicemails", "USPS Informed Delivery",
+             "> Prepaid lines<", "VoIP voicemails", "USPS Informed Delivery",
              "Package tracking", "US market", "Cryptocurrency",
              "AI &amp; programming", "Research &amp; publications", "Retail sales"]
 

@@ -117,9 +117,11 @@ class TestActionBar(unittest.TestCase):
 class TestSection(unittest.TestCase):
     def test_sits_directly_after_finances(self):
         f, em, tx = render_all(payload(PREPAID=block()))
-        for doc, fin, pre in ((f, "Deposits &amp; finances", "Prepaid lines (recarga)"),
-                              (em, "Deposits &amp; finances", "Prepaid lines (recarga)"),
-                              (tx, "DEPOSITS & FINANCES", "PREPAID LINES (RECARGA)")):
+        # the heading itself, not the action bar's "Prepaid lines: …" rows
+        for doc, fin, pre in ((f, "Deposits &amp; finances", "> Prepaid lines<"),
+                              (em, "Deposits &amp; finances", "> Prepaid lines<"),
+                              (tx, "DEPOSITS & FINANCES", ". PREPAID LINES\n")):
+            self.assertLess(doc.index(fin), doc.index(pre))
             between = doc[doc.index(fin):doc.index(pre)]
             for other in ("VoIP", "VOIP", "Upcoming travel", "UPCOMING TRAVEL", "USPS"):
                 self.assertNotIn(other, between)
@@ -127,7 +129,7 @@ class TestSection(unittest.TestCase):
     def test_the_email_lists_only_lines_that_need_a_look(self):
         _, em, tx = render_all(payload(PREPAID=block()))
         self.assertIn("1 of 2 lines ok", em)
-        self.assertNotIn("acme-1234", em.split("Prepaid lines (recarga)")[1].split("</table>")[0])
+        self.assertNotIn("acme-1234", em.split("> Prepaid lines<")[1].split("</table>")[0])
         self.assertIn("northwind-5678", em)
 
     def test_no_status_means_no_mention_only_the_total(self):
@@ -142,7 +144,7 @@ class TestSection(unittest.TestCase):
     def test_absent_block_means_no_section(self):
         p = payload(); p.pop("PREPAID", None)
         f, em, tx = render_all(p)
-        self.assertNotIn("Prepaid lines (recarga)", f + em)
+        self.assertNotIn("> Prepaid lines<", f + em)
         self.assertNotIn("PREPAID LINES", tx)
 
     def test_the_running_total_survives_text_shedding(self):

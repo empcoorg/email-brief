@@ -569,7 +569,7 @@ def li_lead(text):
 def tdl(label, inner, cls=""):
     return f'<td class="{cls}" data-l="{attr(label)}">{inner}</td>'
 
-PREPAID_TITLE = "Prepaid lines (recarga)"
+PREPAID_TITLE = "Prepaid lines"
 PREPAID_LINE_HEAD = ("Line", "Number", "Recharge", "Last", "Next due", "Carrier cutoff", "State")
 
 
@@ -2663,7 +2663,7 @@ SHED_ORDER = ("Retail sales", "Research & publications", "AI & programming",
               # Last resort: its URGENT and CHECK items are already in the
               # action bar, the page keeps the card, and the running total
               # lives in the text copy, which never sheds it.
-              "Prepaid lines (recarga)")
+              "Prepaid lines")
 
 # HOW IT REACHES THE INBOX. A Routine holds an email CONNECTOR, not credentials,
 # and a connector's send tool takes the body only as an inline string - there is
@@ -2724,7 +2724,7 @@ SECTION_KEYS = {
     "High priority": ("HIPRI",),
     "Relevant job posts": ("JOBS_TOP", "JOBS_STATUS", "JOBS_OTHER"),
     "Deposits & finances": ("FIN_SUMMARY", "FIN_MOVES", "FIN_NOTES", "FIN_INTERNAL"),
-    "Prepaid lines (recarga)": ("PREPAID",),
+    "Prepaid lines": ("PREPAID",),
     "Upcoming travel": ("FLIGHTS", "TRAVEL"),
     "VoIP voicemails & texts": ("VOIP",),
     "USPS Informed Delivery": ("USPS", "USPS_SCANS"),
@@ -3480,7 +3480,7 @@ def plain_text(budget=None):
     if FIN_INTERNAL: A(f"Transfers between own accounts: {FIN_INTERNAL}")
     for n in FIN_NOTES: A(f"  - {n}")
     if prepaid_shown():
-        A(""); A(f"{tnum()}. PREPAID LINES (RECARGA)")
+        A(""); A(f"{tnum()}. PREPAID LINES")
         rep = prepaid_report()
         if rep:
             A(f"[{SEV_WORD.get(rep['severity'], rep['severity'].upper())}] {prepaid_status_line()}")

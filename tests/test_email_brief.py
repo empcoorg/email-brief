@@ -74,7 +74,7 @@ class TestGeneratorOutputs(unittest.TestCase):
         for i in range(1, 8):
             self.assertIn(f">{i}.</span>", self.r["email"], f"email missing section {i}")
         for line in ("1. HIGH PRIORITY", "2. UPCOMING TRAVEL",
-                     "3. RELEVANT JOB POSTS", "5. PREPAID LINES (RECARGA)",
+                     "3. RELEVANT JOB POSTS", "5. PREPAID LINES",
                      "7. USPS INFORMED DELIVERY", "PACKAGE TRACKING", "14. RETAIL SALES"):
             self.assertIn(line, self.r["text"])
 
@@ -84,7 +84,7 @@ class TestGeneratorOutputs(unittest.TestCase):
         ("Relevant job posts", "Relevant job posts", "RELEVANT JOB POSTS"),
         ("Deposits &amp; finances", "Deposits &amp; finances", "DEPOSITS & FINANCES"),
         ("Upcoming travel", "Upcoming travel", "UPCOMING TRAVEL"),
-        ("Prepaid lines (recarga)", "Prepaid lines (recarga)", "PREPAID LINES (RECARGA)"),
+        ("Prepaid lines", "Prepaid lines", "PREPAID LINES"),
         ("VoIP voicemails", "VoIP voicemails", "VOIP VOICEMAILS"),
         ("USPS Informed Delivery", "USPS Informed Delivery", "USPS INFORMED DELIVERY"),
         ("Package tracking", "Package tracking", "PACKAGE TRACKING"),
