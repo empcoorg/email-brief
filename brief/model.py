@@ -81,7 +81,11 @@ OPTIONAL_SPEC = {
     "PREPAID": ("obj", ("spend",),
                 "prepaid phone lines (the owner's recarga Worker): build it with "
                 "`python3 -m brief prepaid` - never by hand. \"spend\" is the "
-                "year-to-date total of the top-up charges, carried forward like AI_SPEND; "
+                "year-to-date total of payments onto the lines, kept as a LEDGER of transactions "
+                "carried in the text copy so a payment seen twice (a status email and a receipt, "
+                "or two days' emails) counts once - pass EVERY recarga status email and EVERY "
+                "prepaid-phone receipt found (--status, --receipt), re-passing is harmless; "
+                "a balance top-up is --receipt kind=funding, shown but never added; "
                 "\"report\" is present ONLY when a recarga status email arrived in the "
                 "window, and is left out (never reported missing) on every other run"),
     "TRAVEL": ("rows", (6, 7), "non-flight reservations, kept until the date passes: "
@@ -197,6 +201,14 @@ def validate(payload):
             if (not isinstance(row, (list, tuple)) or len(row) not in (3, 4)
                     or not all(isinstance(x, (int, float)) for x in row[1:-1])):
                 _fail("PREPAID", f"spend row {n} must be (service, usd_total, usd_this_window, note)")
+        for n, t in enumerate(spend.get("ledger", [])):
+            if (not isinstance(t, dict) or t.get("kind") not in ("recharge", "funding")
+                    or not isinstance(t.get("usd"), (int, float))
+                    or not _re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(t.get("date", "")))
+                    or not _re.fullmatch(r"\d{0,4}", str(t.get("line", "")))):
+                _fail("PREPAID", f"ledger entry {n} must be {{kind: recharge|funding, date, usd, "
+                                 "line: last four digits or empty, ref, source}} - build it with "
+                                 "`python3 -m brief prepaid`")
         report = prepaid.get("report")
         if report is not None:
             if not isinstance(report, dict) or report.get("severity") not in ("ok", "warn", "neg"):

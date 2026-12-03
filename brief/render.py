@@ -636,19 +636,28 @@ def prepaid_new_total():
 
 def prepaid_caption():
     year = prepaid_spend().get("year", "")
-    base = (f"Billed {year} to date: {usd_str(prepaid_total())}. Counted from top-up "
-            "receipts as they arrive - earlier charges are not back-dated - and "
-            "reset to $0.00 on 1 January.")
-    note = prepaid_spend().get("note")
+    base = (f"Paid onto the lines in {year}: {usd_str(prepaid_total())}, from recarga's "
+            "recharges and carrier receipts; reset to $0.00 on 1 January.")
+    sp_ = prepaid_spend()
+    if sp_.get("funding"):
+        base += (f" Balance top-ups {year}: {usd_str(sp_['funding'])}"
+                 + (f" ({usd_str(sp_['funding_new'])} new this window)" if sp_.get("funding_new") else "")
+                 + " - shown, not added: they fund the recharges above.")
+    base += (" Each payment is counted once, however many status emails and receipts"
+             " report it.")
+    note = sp_.get("note")
     return base + (" " + note if note else "")
 
 
 def prepaid_spend_line():
-    """The line the next run parses back out of this brief's text copy."""
-    from .prepaid import SPEND_PREFIX
-    from .spend import format_line
-    return format_line(prepaid_spend().get("year", ""),
-                       {r[0]: float(r[1]) for r in prepaid_rows()}, prefix=SPEND_PREFIX)
+    """The ledger line the next run parses back out of this brief's text copy.
+
+    It holds every payment counted this year, not just a total, so the next
+    run can recognise a payment it has already counted and skip it.
+    """
+    from .prepaid import format_ledger
+    ledger = prepaid_spend().get("ledger") or []
+    return format_ledger(prepaid_spend().get("year", ""), ledger)
 
 
 # A leg's status chip is coloured by its first word, so the run writes the

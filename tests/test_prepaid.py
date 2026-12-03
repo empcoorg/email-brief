@@ -12,8 +12,9 @@ sys.path.insert(0, ROOT)
 
 from brief import render_all  # noqa: E402
 from brief.model import PayloadError, validate  # noqa: E402
-from brief.prepaid import (StatusError, action_rows, last4, mask_numbers,  # noqa: E402
-                           merge_actions, parse_status)
+from brief.prepaid import (StatusError, action_rows, format_ledger, last4,  # noqa: E402
+                           mask_numbers, merge, merge_actions, parse_ledger, parse_receipt,
+                           parse_status, totals, txn, txns_from_report)
 
 SAMPLE = os.path.join(ROOT, "sample_payload.json")
 
@@ -136,7 +137,7 @@ class TestSection(unittest.TestCase):
             self.assertNotIn("recarga daily status", doc)
             self.assertNotIn("recarga monthly status", doc)
             self.assertNotIn("Prepaid lines:", doc, "nothing reaches the action bar")
-        self.assertIn("Prepaid lines spend YTD 2026: Acme Topups $51.00", tx)
+        self.assertIn("Prepaid ledger 2026:", tx)
 
     def test_absent_block_means_no_section(self):
         p = payload(); p.pop("PREPAID", None)
@@ -149,29 +150,93 @@ class TestSection(unittest.TestCase):
         self.assertIn("PREPAID LINES", TEXT_NEVER_SHED)
 
 
+class TestLedger(unittest.TestCase):
+    """Every payment counted once, whichever sources report it and however often."""
+
+    def test_the_status_email_yields_each_lines_last_recharge(self):
+        got = txns_from_report(parse_status(STATUS))
+        self.assertEqual([(t["line"], t["date"], t["usd"]) for t in got],
+                         [("1234", "2026-02-01", 2.0), ("5678", "2026-02-01", 3.0)])
+
+    def test_todays_run_adds_a_recharge_but_not_a_failure(self):
+        text = STATUS.replace("Lines:", "Today's run:\n- acme-1234 ···1234 recharged (USD 2) ref MOCK-9\n"
+                                       "- northwind-5678 ···5678 FAILED (USD 3)\n\nLines:")
+        today = [t for t in txns_from_report(parse_status(text)) if t["date"] == "2026-03-01"]
+        self.assertEqual([(t["line"], t["ref"]) for t in today], [("1234", "MOCK-9")])
+
+    def test_the_same_email_twice_counts_once(self):
+        seen = txns_from_report(parse_status(STATUS))
+        ledger, added = merge([], seen)
+        ledger, added = merge(ledger, seen)
+        self.assertEqual((len(ledger), added), (2, []))
+
+    def test_a_receipt_for_a_recharge_recarga_reported_counts_once(self):
+        ledger, _ = merge([], txns_from_report(parse_status(STATUS)))
+        receipt = parse_receipt("date=2026-02-02;usd=3.00;line=···5678;ref=MOCK-R1")
+        ledger, added = merge(ledger, [receipt])
+        self.assertEqual(added, [], "a day apart across midnight is still the same payment")
+        self.assertEqual(totals(ledger, "2026"), {"recarga": 5.0})
+        self.assertIn("MOCK-R1", [t["ref"] for t in ledger], "the receipt's reference is kept")
+
+    def test_a_shared_reference_decides_either_way(self):
+        a = txn("2026-02-01", 2, "1234", "MOCK-1")
+        self.assertEqual(merge([a], [txn("2026-02-05", 9, "", "MOCK-1")])[1], [])
+        self.assertEqual(len(merge([a], [txn("2026-02-01", 2, "1234", "MOCK-2")])[1]), 1,
+                         "two references are two payments, even on the same line and day")
+
+    def test_a_second_recharge_to_the_same_line_is_new(self):
+        a = txn("2026-02-01", 2, "1234")
+        self.assertEqual(len(merge([a], [txn("2026-04-02", 2, "1234")])[1]), 1)
+
+    def test_top_ups_are_recorded_but_never_added(self):
+        ledger, _ = merge([], [txn("2026-02-01", 2, "1234"),
+                               parse_receipt("date=2026-01-30;usd=17;ref=SAMPLE-T;kind=funding;"
+                                             "source=Acme Topups")])
+        self.assertEqual(totals(ledger, "2026"), {"recarga": 2.0})
+
+    def test_the_line_round_trips_through_the_text_copy(self):
+        ledger = [txn("2026-02-01", 2, "1234"),
+                  txn("2026-03-02", 17, "", "SAMPLE-1", "funding", "Acme Topups"),
+                  txn("2026-02-20", 5, "9999", "DEMO-5", source="Northwind Mobile")]
+        year, back = parse_ledger("...\n  " + format_ledger("2026", ledger) + "\n")
+        self.assertEqual(year, "2026")
+        self.assertEqual(sorted(map(str, back)), sorted(map(str, ledger)))
+
+    def test_the_ledger_never_holds_a_full_number(self):
+        self.assertEqual(parse_receipt("date=2026-02-01;usd=2;line=555-010-1234")["line"], "1234")
+
+
 class TestCli(unittest.TestCase):
     def run_cli(self, *args):
         return subprocess.run([sys.executable, "-m", "brief", "prepaid", *args],
                               cwd=ROOT, capture_output=True, text=True)
 
-    def test_carries_forward_and_adds_this_window(self):
+    def test_carries_the_ledger_forward_and_counts_each_payment_once(self):
         with tempfile.TemporaryDirectory() as d:
             prev = os.path.join(d, "prev.txt"); status = os.path.join(d, "status.json")
             out = os.path.join(d, "prepaid.json")
-            open(prev, "w").write("...\n  Prepaid lines spend YTD 2026: Acme Topups $34.00\n")
+            open(prev, "w").write("...\n  Prepaid ledger 2026: r1234@0201=2.00\n")
             json.dump({"id": "EXAMPLE", "plaintextBody": STATUS}, open(status, "w"))
-            r = self.run_cli("--status", status, "--previous", prev, "--today", "2026-03-03",
-                             "--add", "Acme Topups=17.00", "-o", out)
+            r = self.run_cli("--status", status, "--status", status, "--previous", prev,
+                             "--today", "2026-03-03",
+                             "--receipt", "date=2026-02-01;usd=3.00;line=5678;ref=MOCK-R",
+                             "--receipt", "date=2026-03-02;usd=17;ref=SAMPLE-T;kind=funding;source=Acme Topups",
+                             "-o", out)
             self.assertEqual(r.returncode, 0, r.stderr)
             b = json.load(open(out))
-            self.assertEqual(b["spend"]["rows"][0][:3], ["Acme Topups", 51.0, 17.0])
+            self.assertEqual(b["spend"]["rows"][0][:3], ["recarga", 5.0, 3.0],
+                             "1234 was already counted; 5678 counts once though seen three times")
+            self.assertEqual(b["spend"]["funding"], 17.0)
             self.assertEqual(b["report"]["severity"], "neg")
             validate(payload(PREPAID=b))
+            f, em, tx = render_all(payload(PREPAID=b))
+            self.assertIn("Prepaid ledger 2026: r1234@0201=2.00; r5678@0201=3.00#MOCK-R; "
+                          "f@0302=17.00#SAMPLE-T~Acme Topups", tx)
 
     def test_resets_on_1_january(self):
         with tempfile.TemporaryDirectory() as d:
             prev = os.path.join(d, "prev.txt"); out = os.path.join(d, "p.json")
-            open(prev, "w").write("Prepaid lines spend YTD 2025: Acme Topups $400.00\n")
+            open(prev, "w").write("Prepaid ledger 2025: r1234@1201=2.00\n")
             r = self.run_cli("--previous", prev, "--today", "2026-01-01", "-o", out)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(json.load(open(out))["spend"]["rows"], [])
@@ -180,6 +245,12 @@ class TestCli(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             bad = os.path.join(d, "bad.txt"); open(bad, "w").write("hello")
             r = self.run_cli("--status", bad, "--today", "2026-03-03", "-o", os.path.join(d, "o.json"))
+            self.assertEqual(r.returncode, 2)
+
+    def test_a_malformed_receipt_exits_2(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = self.run_cli("--receipt", "usd=2", "--today", "2026-03-03",
+                             "-o", os.path.join(d, "o.json"))
             self.assertEqual(r.returncode, 2)
 
 

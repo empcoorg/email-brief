@@ -4,7 +4,8 @@
     python3 -m brief validate payload.json
     python3 -m brief expired artifacts.txt sent/ --today 2026-09-13
     python3 -m brief ai-spend --previous morning.txt --today 2026-09-15 --add "Acme AI=20.00"
-    python3 -m brief prepaid --status recarga.json --previous morning.txt --today 2026-09-15
+    python3 -m brief prepaid --status recarga.json --previous morning.txt --today 2026-09-15 \\
+        --receipt "date=2026-09-14;usd=17.00;ref=SAMPLE-1;kind=funding;source=Acme Topups"
 
 `render` writes morning-brief-<date>.html, email.html and email.txt, then
 prints the paths and the email's size against the 85 KB send budget.
@@ -95,30 +96,51 @@ def _read_status(path):
 
 
 def _prepaid(a):
-    """The payload's PREPAID block: this window's recarga status, if any, and YTD spend."""
-    from .prepaid import SPEND_PREFIX, SPEND_WHAT, StatusError, action_rows, parse_status
-    from .spend import accumulate, added, format_line, rows
-    previous = ""
+    """The payload's PREPAID block: the newest recarga status, if any, and YTD spend.
+
+    Spend is the sum of a ledger of payments carried in the brief's text copy.
+    Every status email and receipt passed is merged into it, and a payment the
+    ledger already holds is skipped - so passing the same evidence twice, or a
+    receipt for a recharge recarga also reported, never counts it twice.
+    """
+    from .prepaid import (SPEND_WHAT, StatusError, action_rows, format_ledger, funding_total,
+                          merge, parse_ledger, parse_receipt, parse_status, totals,
+                          txns_from_report)
+    from .spend import rows, year_of
+    previous, reports, evidence = "", [], []
     try:
+        year = year_of(a.today)
         if a.previous:
             with open(a.previous, encoding="utf-8") as fh:
                 previous = fh.read()
-        report = parse_status(_read_status(a.status)) if a.status else None
+        for path in a.status:
+            report = parse_status(_read_status(path))
+            reports.append(report)
+            evidence += txns_from_report(report)
+        evidence += [parse_receipt(r) for r in a.receipt]
+        prev_year, ledger = parse_ledger(previous)
     except OSError as ex:
         print(f"cannot read {ex.filename}: {ex.strerror}", file=sys.stderr)
         return 2
-    except StatusError as ex:
-        print(f"{a.status}: {ex}", file=sys.stderr)
+    except (StatusError, ValueError) as ex:
+        print(f"cannot build PREPAID: {ex}", file=sys.stderr)
         return 2
-    try:
-        charges = _pairs(a.add, "--add")
-        year, totals, carried, _ = accumulate(previous, charges, a.today, prefix=SPEND_PREFIX)
-    except ValueError as ex:
-        print(f"cannot total prepaid-line spend: {ex}", file=sys.stderr)
-        return 2
-    block = {"spend": {"year": year, "rows": rows(totals, added(charges), SPEND_WHAT)}}
+    if prev_year != year:
+        ledger = []                      # 1 January: the count starts again
+    evidence = [t for t in evidence if t["date"].startswith(year)]
+    ledger, added = merge(ledger, evidence)
+    new = {}
+    for t in added:
+        if t["kind"] == "recharge":
+            new[t["source"]] = round(new.get(t["source"], 0.0) + t["usd"], 2)
+    spend = {"year": year, "rows": rows(totals(ledger, year), new, SPEND_WHAT),
+             "funding": funding_total(ledger, year),
+             "funding_new": round(sum(t["usd"] for t in added if t["kind"] == "funding"), 2),
+             "ledger": ledger}
     if a.note:
-        block["spend"]["note"] = a.note
+        spend["note"] = a.note
+    block = {"spend": spend}
+    report = max(reports, key=lambda r: r["date"]) if reports else None
     if report:
         block["report"] = report
     with open(a.out, "w", encoding="utf-8") as fh:
@@ -131,8 +153,14 @@ def _prepaid(a):
             print(f"  -> action bar ({row[0]}): {row[1]}")
     else:
         print("  no status email in this window — the section shows the spend total only")
-    print("  " + (f"carried forward ({carried})" if carried else "nothing carried forward"))
-    print("  " + format_line(year, totals, prefix=SPEND_PREFIX))
+    print(f"  {len(evidence)} payment(s) seen, {len(added)} new, "
+          f"{len(evidence) - len(added)} already counted")
+    for service, total, this_window, _ in spend["rows"]:
+        print(f"  {service}: ${total:,.2f}" + (f" (+${this_window:,.2f} new)" if this_window else ""))
+    if spend["funding"]:
+        print(f"  balance top-ups {year}: ${spend['funding']:,.2f} (shown, not added: "
+              "they fund the recharges above)")
+    print("  " + format_ledger(year, ledger))
     print("Put the contents of the file into the payload as PREPAID.")
     return 0
 
@@ -702,14 +730,17 @@ def main(argv=None):
     pp = sub.add_parser("prepaid",
                         help="read the recarga status email and carry prepaid-line spend "
                              "forward; writes the payload's PREPAID block")
-    pp.add_argument("--status", help="the recarga status email in this window, as text or a "
-                                     "saved get_message result (omit when none arrived)")
+    pp.add_argument("--status", action="append", default=[],
+                    help="a recarga status email, as text or a saved get_message result; "
+                         "repeatable - pass every one in the window")
     pp.add_argument("--previous", help="the previous brief's text copy, which carries its "
-                                       "'Prepaid lines spend YTD' line")
+                                       "'Prepaid ledger' line")
     pp.add_argument("--today", required=True, help="the run's date, YYYY-MM-DD")
-    pp.add_argument("--add", action="append", metavar="SERVICE=USD", default=[],
-                    help="a prepaid-line charge (a top-up of the recharge balance) that arrived in "
-                         "THIS window only; repeatable")
+    pp.add_argument("--receipt", action="append", metavar="FIELDS", default=[],
+                    help='a payment receipt from the mailbox: "date=YYYY-MM-DD;usd=12.34;'
+                         'line=1234;ref=…;kind=recharge|funding;source=…" (repeatable). '
+                         "kind=funding is a top-up of a service balance: shown, never added. "
+                         "A receipt already in the ledger is skipped, so passing it again is safe")
     pp.add_argument("--note", help="one line shown under the spend table")
     pp.add_argument("-o", "--out", default="prepaid.json", help="where to write the block")
 

@@ -312,11 +312,69 @@
       "year": "2026",
       "rows": [
         [
-          "Acme Topups",
-          51.0,
-          17.0,
-          "100% of prepaid-line spend YTD"
+          "recarga",
+          7.0,
+          3.0,
+          "58% of prepaid-line spend YTD"
+        ],
+        [
+          "Northwind Mobile",
+          5.0,
+          5.0,
+          "42% of prepaid-line spend YTD"
         ]
+      ],
+      "funding": 34.0,
+      "funding_new": 17.0,
+      "ledger": [
+        {
+          "kind": "funding",
+          "line": "",
+          "date": "2026-01-28",
+          "usd": 17.0,
+          "ref": "SAMPLE-TOPUP-1",
+          "source": "Acme Topups"
+        },
+        {
+          "kind": "recharge",
+          "line": "1234",
+          "date": "2026-02-01",
+          "usd": 2.0,
+          "ref": "",
+          "source": "recarga"
+        },
+        {
+          "kind": "recharge",
+          "line": "4321",
+          "date": "2026-02-02",
+          "usd": 2.0,
+          "ref": "",
+          "source": "recarga"
+        },
+        {
+          "kind": "recharge",
+          "line": "9999",
+          "date": "2026-02-20",
+          "usd": 5.0,
+          "ref": "DEMO-CARRIER-5",
+          "source": "Northwind Mobile"
+        },
+        {
+          "kind": "funding",
+          "line": "",
+          "date": "2026-03-02",
+          "usd": 17.0,
+          "ref": "SAMPLE-TOPUP-2",
+          "source": "Acme Topups"
+        },
+        {
+          "kind": "recharge",
+          "line": "5678",
+          "date": "2026-03-02",
+          "usd": 3.0,
+          "ref": "MOCK-RCPT-77",
+          "source": "recarga"
+        }
       ]
     },
     "report": {
@@ -360,6 +418,7 @@
           "ok"
         ]
       ],
+      "today": [],
       "severity": "warn"
     }
   },
