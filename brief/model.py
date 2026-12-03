@@ -34,7 +34,14 @@ SPEC = {
     "FIN_MOVES":  ("rows", 8, "money movements: (when, payee, detail, amount, currency, usd, direction, sign)"),
     "FIN_NOTES":  ("list", None, "bills/statements bullets"),
     "FIN_INTERNAL": ("str", None, "internal-transfer summary line"),
-    "FLIGHTS":    ("obj", ("airline", "conf", "pax", "booked", "legs", "note"), "upcoming flights"),
+    "FLIGHTS":    ("obj", ("airline", "conf", "pax", "booked", "legs", "note"),
+                   "upcoming flights. RE-VERIFY EVERY LEG ON EVERY RUN - the previous brief is "
+                   "a list to check, not evidence: read each airline/agency email's PDF "
+                   "attachments (some carry the dates and flight numbers ONLY in the PDF), "
+                   "search since the booking date by record locator and sender for changes, "
+                   "cancellations, refunds and credits, show changed legs with their NEW times, "
+                   "and give every leg a \"status\" starting Confirmed, Changed, Unconfirmed "
+                   "or Cancelled (a cancelled leg shows once, then is dropped)"),
     "VOIP":       ("obj", ("headline", "messages", "notes", "last_msg", "last_acct"), "VoIP: headline, message rows, notes, last inbound message, last provider notice"),
     "USPS":       ("obj", ("headline", "pieces", "counts", "note"), "postal digest"),
     "USPS_SCANS": ("rows", 2, "mailpiece scans: (data-uri, caption)"),
