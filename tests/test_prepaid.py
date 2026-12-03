@@ -141,6 +141,22 @@ class TestSection(unittest.TestCase):
             self.assertNotIn("Prepaid lines:", doc, "nothing reaches the action bar")
         self.assertIn("Prepaid ledger 2026:", tx)
 
+    def test_one_label_and_the_top_ups_reach_the_email(self):
+        b = block(); b["spend"]["funding"] = 34.0
+        f, em, tx = render_all(payload(PREPAID=b))
+        for doc in (f, em, tx):
+            self.assertIn("Paid onto the lines", doc)
+            self.assertNotIn("billed year to date", doc.split("Paid onto the lines")[1][:400].lower())
+        self.assertIn("Balance top-ups 2026: $34.00", em)
+
+    def test_top_ups_alone_still_show_without_an_empty_table(self):
+        b = {"spend": {"year": "2026", "rows": [], "funding": 17.0, "ledger": []}}
+        f, em, tx = render_all(payload(PREPAID=b))
+        sec = f.split("> Prepaid lines<")[1].split("</section>")[0]
+        self.assertIn("Balance top-ups 2026: $17.00", sec)
+        self.assertNotIn("<table", sec, "no heading over an empty table")
+        self.assertIn("Balance top-ups 2026: $17.00", em)
+
     def test_absent_block_means_no_section(self):
         p = payload(); p.pop("PREPAID", None)
         f, em, tx = render_all(p)

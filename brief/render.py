@@ -586,9 +586,14 @@ def prepaid_rows():
     return prepaid_spend().get("rows") or []
 
 
+def prepaid_spend_shown():
+    """Recharges paid this year, or top-ups made - either is worth a line."""
+    return bool(prepaid_rows() or prepaid_spend().get("funding"))
+
+
 def prepaid_shown():
-    """The section exists when a status arrived or there is a spend total to carry."""
-    return bool(prepaid_report() or prepaid_rows())
+    """The section exists when a status arrived or there is spend to carry."""
+    return bool(prepaid_report() or prepaid_spend_shown())
 
 
 def prepaid_status_line():
@@ -1117,23 +1122,27 @@ footer{{margin-top:28px;font-size:12.5px;color:var(--ink-3);border-top:1px solid
                             "" if h != "State" else ("c-pos" if str(v).strip().lower() == "ok" else "c-warn"))
                         for h, v in zip(PREPAID_LINE_HEAD, line)) + '</tr>')
                 o.append('</tbody></table></div>')
+        year = prepaid_spend().get("year", "")
+        if prepaid_spend_shown():
+            o.append('<h3>Paid onto the lines — year to date</h3>')
         if prepaid_rows():
-            year = prepaid_spend().get("year", "")
-            o.append(f'<h3>Prepaid lines — billed year to date</h3><div class="tbl-wrap"><table><thead><tr>'
-                     f'<th>Service</th><th style="text-align:right">Billed {e(year)}</th>'
+            o.append('<div class="tbl-wrap"><table><thead><tr>'
+                     f'<th>Service</th><th style="text-align:right">Paid {e(year)}</th>'
                      '<th style="text-align:right">New this window</th></tr></thead><tbody>')
             for row in prepaid_rows():
                 new = float(row[2]) if len(row) > 3 else 0.0
                 o.append('<tr>' + tdl("Service", f'<span class="lead">{e(row[0])}</span>')
-                         + tdl("Billed", f'<span class="mono">{e(usd_str(row[1]))}</span>', "num")
+                         + tdl("Paid", f'<span class="mono">{e(usd_str(row[1]))}</span>', "num")
                          + tdl("New this window", f'<span class="mono dir-neg">{e(usd_str(new))}</span>'
                                if new else '<span class="muted">nothing new</span>', "num") + '</tr>')
             new_total = prepaid_new_total()
             o.append(f'<tr class="sum">' + tdl("Service", f'Total {e(year)}')
-                     + tdl("Billed", f'<span class="mono">{e(usd_str(prepaid_total()))}</span>', "num")
+                     + tdl("Paid", f'<span class="mono">{e(usd_str(prepaid_total()))}</span>', "num")
                      + tdl("New this window", f'<span class="mono">{e(usd_str(new_total))}</span>'
                            if new_total else '<span class="muted">nothing new</span>', "num") + '</tr>')
-            o.append(f'</tbody></table></div><div class="cap">{e(prepaid_caption())}</div>')
+            o.append('</tbody></table></div>')
+        if prepaid_spend_shown():
+            o.append(f'<div class="cap">{e(prepaid_caption())}</div>')
         o.append('</div></section>')
     # 3 voip
     if not flights_first():
@@ -3147,16 +3156,19 @@ def email_html(budget=None):
                 inner += ul([f'<b>{e(ln[0])}</b> <span style="font-family:{F_M}">{e(ln[1])}</span> · '
                              f'{sp(e(ln[6]), L["warn"])} · next due {e(ln[4])} · cutoff {e(ln[5])}'
                              for ln in bad])
-        if prepaid_rows():
+        if prepaid_spend_shown():
             # The page carries the table; the email states the same figures in a
             # line, because it is charged by the byte and the bar cannot afford it.
             year = prepaid_spend().get("year", "")
             parts = "; ".join(f"{r[0]} {usd_str(r[1])}" for r in prepaid_rows())
             new_total = prepaid_new_total()
-            inner += (f'<p style="font-size:14px">{lead("Billed " + str(year) + " to date: " + usd_str(prepaid_total()))}'
-                      f' {small("(" + e(parts) + ")")}'
+            funding = prepaid_spend().get("funding") or 0
+            inner += (f'<p style="font-size:14px">{lead("Paid onto the lines " + str(year) + ": " + usd_str(prepaid_total()))}'
+                      + (f' {small("(" + e(parts) + ")")}' if parts else "")
                       + (f' · {sp(e(usd_str(new_total)), L["neg"])} new this window' if new_total else
-                         f' · {muted("nothing new this window")}') + '</p>')
+                         f' · {muted("nothing new this window")}')
+                      + (f'<br>{small("Balance top-ups " + str(year) + ": " + e(usd_str(funding)) + " — not added; they fund the recharges above")}'
+                         if funding else "") + '</p>')
         o.append(card(inner))
         mark(PREPAID_TITLE)
     # 3 voip
@@ -3494,12 +3506,12 @@ def plain_text(budget=None):
                 A(f"  {prepaid_lines_summary()}")
             for ln in prepaid_lines_split()[0]:
                 A(f"  - {ln[0]} {ln[1]} · {ln[2]} · last {ln[3]} · next {ln[4]} · cutoff {ln[5]} · {ln[6]}")
-        if prepaid_rows():
-            A(f"Prepaid lines — billed year to date ({prepaid_spend().get('year', '')}):")
+        if prepaid_spend_shown():
+            A(f"Paid onto the lines — year to date ({prepaid_spend().get('year', '')}):")
             for row in prepaid_rows():
                 new = float(row[2]) if len(row) > 3 else 0.0
                 A(f"  - {row[0]}: {usd_str(row[1])} year to date"
-                  + (f", {usd_str(new)} billed in this window" if new else ", nothing new in this window"))
+                  + (f", {usd_str(new)} paid in this window" if new else ", nothing new in this window"))
             A(f"  = Total {prepaid_spend().get('year', '')}: {usd_str(prepaid_total())}")
             A("  " + prepaid_caption())
             # Machine-readable: tomorrow's brief reads this line back.
