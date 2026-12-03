@@ -20,11 +20,22 @@ because neither is enough alone:
 * The SENT BRIEFS. Every brief's text copy ends with the page's address on its
   "Full brief, never truncated:" line, and the sent folder does not age out.
   A sent message is used only when its subject is a brief's, its date parses,
-  and that line names a claude.ai address.
+  and that line names a claude.ai address. Gmail's plain-text rendering wraps
+  every link in its own redirect (https://www.google.com/url?q=<link>&...), so
+  that wrapper is unwrapped first - exactly that host and path, nothing looser.
+
+The listing has been printed in two shapes. The older one carried the favicon
+("- (mine) Morning Brief — <url> — favicon 📬 — updated <date>") and a row in it
+can be selected on its own. The current one does not ("- (mine, web page, not
+a Doc) Morning Brief — <url> — updated <date>"), and without the favicon a
+title is the only mark of a brief page - one any other page may share. Rows in
+that shape are read, so the file is understood, but never selected on their
+own: the sent brief that names the same page is what selects it.
 """
 import datetime as _dt
 import json as _json
 import re as _re
+import urllib.parse as _urlparse
 
 RETENTION_DAYS = 30
 BRIEF_FAVICON = "\U0001F4EC"          # 📬, the favicon STEP 3b publishes with
@@ -37,6 +48,11 @@ _DATE = _re.compile(r"(\d{4})-(\d{2})-(\d{2})")
 _LISTING_ROW = _re.compile(
     r"^\s*-\s*\(mine\)\s+(?P<title>.+?)\s+—\s+(?P<url>https?://\S+)"
     r"\s+—\s+favicon\s+(?P<favicon>\S+)\s+—\s+updated\s+(?P<updated>\S+)\s*$")
+# "- (mine, web page, not a Doc) Morning Brief — https://claude.ai/artifact/… — updated 2026-11-10"
+_LISTING_ROW_NO_FAVICON = _re.compile(
+    r"^\s*-\s*\(mine,\s*(?P<kind>[^)]*)\)\s+(?P<title>.+?)\s+—\s+(?P<url>https?://\S+)"
+    r"\s+—\s+updated\s+(?P<updated>\S+)\s*$")
+_GMAIL_REDIRECT = "https://www.google.com/url?"
 _TEST_PREFIX = "[TEST] "
 
 
@@ -83,7 +99,36 @@ def parse_listing(text):
     ...               "https://claude.ai/code/artifact/a — favicon \U0001F4EC — updated 2026-08-01")
     [{'title': 'Morning Brief', 'url': 'https://claude.ai/code/artifact/a', 'favicon': '\U0001F4EC', 'updated': '2026-08-01'}]
     """
-    return [m.groupdict() for m in map(_LISTING_ROW.match, str(text).splitlines()) if m]
+    rows = []
+    for line in str(text).splitlines():
+        m = _LISTING_ROW.match(line)
+        if m:
+            rows.append(m.groupdict())
+            continue
+        m = _LISTING_ROW_NO_FAVICON.match(line)
+        if m:
+            # No favicon printed, so nothing here proves the page is a brief's:
+            # is_brief_page() refuses it, and only a sent brief can select it.
+            rows.append({"title": m["title"], "url": m["url"], "favicon": None,
+                         "updated": m["updated"]})
+    return rows
+
+
+def unwrap_link(url):
+    """The link inside Gmail's plain-text redirect, or `url` unchanged.
+
+    >>> unwrap_link("https://www.google.com/url?q=https://claude.ai/artifact/SAMPLE&source=gmail&sa=E")
+    'https://claude.ai/artifact/SAMPLE'
+    >>> unwrap_link("https://claude.ai/artifact/SAMPLE")
+    'https://claude.ai/artifact/SAMPLE'
+    >>> unwrap_link("https://www.google.com.evil.example/url?q=https://claude.ai/artifact/SAMPLE")
+    'https://www.google.com.evil.example/url?q=https://claude.ai/artifact/SAMPLE'
+    """
+    url = str(url or "").strip()
+    if not url.startswith(_GMAIL_REDIRECT):
+        return url
+    q = _urlparse.parse_qs(_urlparse.urlsplit(url).query).get("q")
+    return q[0] if q else url
 
 
 def row_from_sent(message):
@@ -96,7 +141,7 @@ def row_from_sent(message):
         return None
     subject = message.get("subject")
     body = message.get("plaintextBody") or message.get("plaintext_body") or ""
-    urls = [line[len(LINK_LABEL):].strip() for line in str(body).splitlines()
+    urls = [unwrap_link(line[len(LINK_LABEL):]) for line in str(body).splitlines()
             if line.startswith(LINK_LABEL)]
     if not (_is_brief_title(subject) and urls and urls[-1].startswith(PAGE_HOST)):
         return None

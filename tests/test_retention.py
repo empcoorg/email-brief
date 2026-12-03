@@ -15,7 +15,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from brief.retention import (BRIEF_FAVICON, RETENTION_DAYS, expired, is_brief_page,  # noqa: E402
-                             load_rows, parse_listing, row_from_sent)
+                             load_rows, parse_listing, row_from_sent, unwrap_link)
 
 TODAY = "2026-09-13"
 
@@ -144,6 +144,57 @@ class TestListingAndSentBriefs(unittest.TestCase):
         }
         for name, (text, n) in cases.items():
             self.assertEqual(len(load_rows(text)), n, name)
+
+
+# The listing as the Artifact tool prints it now: no favicon column, and a kind
+# in the parentheses (values invented).
+LISTING_NO_FAVICON = """4 published artifacts (most recently opened or updated first):
+- (mine, web page, not a Doc) Morning Brief — https://claude.ai/artifact/EXAMPLE-new — updated 2026-09-12
+- (mine, web page, not a Doc) Morning Brief — https://claude.ai/artifact/EXAMPLE-old — updated 2026-08-01
+- (mine, Sheets) Morning Brief — https://claude.ai/artifact/EXAMPLE-sheet — updated 2026-07-01
+- (shared, web page) Evening Update — https://claude.ai/artifact/EXAMPLE-shared — updated 2026-07-01
+"""
+
+GMAIL_WRAPPED = ("https://www.google.com/url?q=https://claude.ai/artifact/EXAMPLE-sent"
+                 "&source=gmail&ust=1700000000000000&sa=E")
+
+
+class TestShapesSeenInRealRuns(unittest.TestCase):
+    """Two shapes a run actually saves, which the first version of the parser rejected."""
+
+    def test_a_gmail_wrapped_link_is_unwrapped(self):
+        self.assertEqual(row_from_sent(sent(url=GMAIL_WRAPPED))["url"],
+                         "https://claude.ai/artifact/EXAMPLE-sent")
+        self.assertEqual(expired([row_from_sent(sent(url=GMAIL_WRAPPED))], TODAY),
+                         ["https://claude.ai/artifact/EXAMPLE-sent"])
+
+    def test_only_gmails_own_redirect_is_unwrapped(self):
+        """A look-alike host keeps its wrapper, so the claude.ai check still refuses it."""
+        for fake in ("https://www.google.com.example.net/url?q=https://claude.ai/artifact/EXAMPLE-x",
+                     "https://example.com/url?q=https://claude.ai/artifact/EXAMPLE-x"):
+            self.assertEqual(unwrap_link(fake), fake)
+            self.assertIsNone(row_from_sent(sent(url=fake)), fake)
+
+    def test_a_wrapped_link_to_another_host_is_still_refused(self):
+        self.assertIsNone(row_from_sent(sent(
+            url="https://www.google.com/url?q=https://example.com/Morning-Brief&sa=E")))
+
+    def test_the_listing_without_favicons_is_read(self):
+        rows = parse_listing(LISTING_NO_FAVICON)
+        self.assertEqual(len(rows), 3, "the header and the shared row are not rows")
+        self.assertEqual(rows[1], {"title": "Morning Brief",
+                                   "url": "https://claude.ai/artifact/EXAMPLE-old",
+                                   "favicon": None, "updated": "2026-08-01"})
+        self.assertEqual(len(load_rows(LISTING_NO_FAVICON)), 3)
+
+    def test_a_row_without_a_favicon_never_selects_a_page_on_its_own(self):
+        """A title is all it shows, and any page - the Sheets row here - can share one."""
+        self.assertEqual(expired(parse_listing(LISTING_NO_FAVICON), TODAY), [])
+
+    def test_the_sent_brief_still_selects_the_page_that_listing_shows(self):
+        rows = parse_listing(LISTING_NO_FAVICON) + [row_from_sent(sent(
+            url="https://www.google.com/url?q=https://claude.ai/artifact/EXAMPLE-old&sa=E"))]
+        self.assertEqual(expired(rows, TODAY), ["https://claude.ai/artifact/EXAMPLE-old"])
 
 
 class TestExpiredCli(unittest.TestCase):

@@ -180,12 +180,16 @@ retention for it to delete:
   it exists to delete;
 - the **sent briefs** from 30–60 days ago, saved from `get_message`. Each text
   copy ends with its page's address on the "Full brief, never truncated:" line,
-  and the sent folder does not age out.
+  and the sent folder does not age out. Gmail's plain text wraps that link in
+  its own `https://www.google.com/url?q=…` redirect; exactly that wrapper is
+  unwrapped before the address is checked.
 
 The rule in `retention.py` is deliberately narrow — a listed page needs the
 brief's exact 📬 favicon, a `Morning Brief` / `Evening Update` title, a claude.ai
 address and a date that parses; a sent message needs a brief's subject, a date
-and that link line — because a deletion cannot be undone, while a stale page
+and that link line. The listing as the Artifact tool prints it now carries no
+favicon, so a row in that shape is read but never selects a page by itself —
+only the sent brief naming the same page does. All of this because a deletion cannot be undone, while a stale page
 only waits for the next run. The clean-up runs after the send, so a delete that
 is refused or asks for confirmation can never cost that day's brief.
 
